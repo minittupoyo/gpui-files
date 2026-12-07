@@ -9,6 +9,7 @@ mod model;
 mod ops;
 mod selection;
 mod shell;
+mod tree;
 mod typeahead;
 
 use std::path::PathBuf;

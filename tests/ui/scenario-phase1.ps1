@@ -3,7 +3,7 @@
 #
 # Fixture: mydir\  alpha.txt  apple.txt  beta.md  gamma.txt
 # Row centres in a pane (window coordinates): mydir 136, alpha 164, apple 192, beta 220, gamma 248.
-# Left pane x ~ 100..500, right pane x ~ 650..1050; blank list area below y ~ 270.
+# The folder tree takes x 8..218. Left pane x ~ 230..650, right pane x ~ 680..1100; blank list area below y ~ 270.
 . "$PSScriptRoot\harness.ps1"
 
 $files = @('alpha.txt','apple.txt','beta.md','gamma.txt')
@@ -34,9 +34,9 @@ try {
   Send-Keys '{ESC}'
 
   # ---- mouse: click, Ctrl-click, Shift-click ------------------------------------------
-  Mouse-Click 200 164                         # alpha
-  Mouse-Click 200 220 -Ctrl                   # + beta
-  Mouse-Click 200 248 -Shift                  # range from the Ctrl-clicked anchor (beta) to gamma
+  Mouse-Click 350 164                         # alpha
+  Mouse-Click 350 220 -Ctrl                   # + beta
+  Mouse-Click 350 248 -Shift                  # range from the Ctrl-clicked anchor (beta) to gamma
   Save-Shot 'p1-1-mouse-select' | Out-Null    # expect: beta.md + gamma.txt selected, "2 selected"
   # copy the selection into mydir through the right pane to see exactly what was selected
   Send-Keys '^c'
@@ -49,7 +49,7 @@ try {
 
   # ---- rubber band from blank space ----------------------------------------------------
   # press below the last row, drag up to the middle of apple.txt => apple, beta, gamma
-  Mouse-Drag 300 450 300 192
+  Mouse-Drag 400 450 400 192
   Save-Shot 'p1-2-rubber-band' | Out-Null     # expect: apple/beta/gamma selected, "3 selected"
   Send-Keys '^c'
   Send-Keys '{TAB}'                           # right pane (it is in mydir)
@@ -58,8 +58,8 @@ try {
   Assert-DirFiles 'mydir' @('apple.txt','beta.md','gamma.txt')
 
   # ---- blank click clears the selection --------------------------------------------------
-  Mouse-Click 300 164                         # select alpha in the left pane
-  Mouse-Click 300 450                         # click blank space
+  Mouse-Click 400 164                         # select alpha in the left pane
+  Mouse-Click 400 450                         # click blank space
   Save-Shot 'p1-3-blank-click' | Out-Null     # expect: nothing selected
   Send-Keys '{DELETE}' 600                    # with nothing selected Delete must do nothing
   Assert-DirFiles '' $all

@@ -38,6 +38,7 @@ actions!(
         SwitchPane,
         // view
         ToggleHidden,
+        ToggleTree,
         CycleSort,
         ReverseSort,
         StartFilter,

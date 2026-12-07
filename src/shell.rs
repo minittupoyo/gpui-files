@@ -2,10 +2,13 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Entity, IntoElement, KeyDownEvent, Render, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, ClickEvent, Context, Entity, IntoElement, KeyDownEvent, Render, SharedString, Window, div, prelude::*, px, rgb,
+};
 
 use crate::actions::*;
-use crate::config::{Bookmarks, read_paths, save_bookmarks, start_dir_arg, write_paths};
+use crate::config::{Bookmarks, list_drives, read_paths, save_bookmarks, start_dir_arg, write_paths};
+use crate::tree::NavTree;
 use crate::explorer::Explorer;
 use crate::guard;
 use crate::keymap::Profile;
@@ -14,6 +17,10 @@ pub struct Shell {
     pub panes: [Entity<Explorer>; 2],
     /// False when a start folder was given on the command line.
     persist: bool,
+    tree: NavTree,
+    tree_open: bool,
+    /// Folder the tree last revealed, so collapsing an ancestor by hand sticks.
+    revealed: PathBuf,
 }
 
 impl Shell {
@@ -33,7 +40,10 @@ impl Shell {
         for pane in &panes {
             cx.observe(pane, |_, _, cx| cx.notify()).detach();
         }
-        Self { panes, persist }
+        Self { panes, persist, tree: NavTree::new(
+                // The sandbox root is a canonical `\?\` path; panes use the plain form.
+                list_drives().into_iter().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))).collect(),
+            ), tree_open: true, revealed: PathBuf::new() }
     }
 
     pub fn save_session(&self, cx: &App) {
@@ -46,6 +56,11 @@ impl Shell {
 
     fn active(&self, window: &Window, cx: &App) -> usize {
         usize::from(self.panes[1].read(cx).focus_handle.contains_focused(window, cx))
+    }
+
+    fn on_toggle_tree(&mut self, _: &ToggleTree, _: &mut Window, cx: &mut Context<Self>) {
+        self.tree_open = !self.tree_open;
+        cx.notify();
     }
 
     fn on_switch(&mut self, _: &SwitchPane, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,10 +121,63 @@ impl Shell {
     }
 }
 
+impl Shell {
+    fn render_tree(&mut self, current: &std::path::Path, active: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let mut list = div().id("nav-tree").w(px(210.)).flex_none().h_full().overflow_y_scroll().py_1().text_sm();
+        for (i, row) in self.tree.rows().into_iter().enumerate() {
+            let is_current = row.path == current;
+            let (toggle_path, go_path) = (row.path.clone(), row.path.clone());
+            list = list.child(
+                div()
+                    .id(("tree-row", i))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .pl(px(6. + 14. * row.depth as f32))
+                    .pr_2()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .when(is_current, |d| d.bg(rgb(0x37373d)).text_color(rgb(0xffffff)))
+                    .when(!is_current, |d| d.hover(|d| d.bg(rgb(0x2a2d2e))))
+                    .child(
+                        div()
+                            .id(("tree-arrow", i))
+                            .w(px(16.))
+                            .flex_none()
+                            .text_color(rgb(0x9a9a9a))
+                            .cursor_pointer()
+                            .child(if row.expanded { "▾" } else { "▸" })
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                if ev.standard_click() {
+                                    this.tree.toggle(&toggle_path);
+                                    cx.notify();
+                                }
+                                cx.stop_propagation();
+                            })),
+                    )
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(SharedString::from(row.label)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        if ev.standard_click() {
+                            let pane = this.panes[active].clone();
+                            window.focus(&pane.read(cx).focus_handle);
+                            pane.update(cx, |p, cx| p.navigate(go_path.clone(), None, cx));
+                        }
+                    })),
+            );
+        }
+        div().id("nav-tree-wrap").flex_none().h_full().border_r_1().border_color(rgb(0x3c3c3c)).bg(rgb(0x252526)).child(list)
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active(window, cx);
         let current = self.panes[active].read(cx).dir.clone();
+        if self.revealed != current {
+            self.tree.reveal(&current);
+            self.revealed = current.clone();
+        }
+        let sidebar = self.tree_open.then(|| self.render_tree(&current, active, cx));
         let bookmarks = cx.global::<Bookmarks>().0.clone();
         let profile = *cx.global::<Profile>();
         let strip = if let Some(root) = guard::root() {
@@ -135,6 +203,7 @@ impl Render for Shell {
             .bg(rgb(0x1e1e1e))
             .text_color(rgb(0xd4d4d4))
             .on_action(cx.listener(Self::on_switch))
+            .on_action(cx.listener(Self::on_toggle_tree))
             .on_action(cx.listener(Self::on_copy_other))
             .on_action(cx.listener(Self::on_move_other))
             .on_action(cx.listener(Self::on_toggle_bookmark))
@@ -157,6 +226,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .when_some(sidebar, |d, t| d.child(t))
                     .child(div().flex_1().min_w_0().h_full().child(self.panes[0].clone()))
                     .child(div().w(px(1.)).h_full().bg(rgb(0x3c3c3c)))
                     .child(div().flex_1().min_w_0().h_full().child(self.panes[1].clone())),
