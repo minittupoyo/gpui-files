@@ -84,9 +84,30 @@ fn spawn(kind: JobKind, work: impl FnOnce(&Mutex<Progress>, &AtomicBool) + Send 
     Job { kind, shared, cancel }
 }
 
-pub fn spawn_transfer(srcs: Vec<PathBuf>, dst_dir: PathBuf, cut: bool) -> Job {
+/// What to do when an item of the same name is already in the destination folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    /// "name (copy)" next to the existing one.
+    KeepBoth,
+    /// Move the existing item to the recycle bin, then put the new one in its place.
+    Replace,
+    /// Leave the existing item and skip the new one.
+    Skip,
+}
+
+/// Names from `srcs` that already exist in `dst_dir` (excluding a cut into the folder it is already in).
+pub fn conflicts(srcs: &[PathBuf], dst_dir: &Path, cut: bool) -> Vec<PathBuf> {
+    srcs.iter()
+        .filter(|s| !(cut && s.parent() == Some(dst_dir)))
+        .filter(|s| s.parent() != Some(dst_dir)) // copying onto itself always keeps both
+        .filter(|s| s.file_name().is_some_and(|n| dst_dir.join(n).exists()))
+        .cloned()
+        .collect()
+}
+
+pub fn spawn_transfer(srcs: Vec<PathBuf>, dst_dir: PathBuf, cut: bool, policy: Conflict) -> Job {
     let kind = if cut { JobKind::Move } else { JobKind::Copy };
-    spawn(kind, move |p, c| run_transfer(&srcs, &dst_dir, cut, p, c))
+    spawn(kind, move |p, c| run_transfer(&srcs, &dst_dir, cut, policy, p, c))
 }
 
 pub fn spawn_trash(paths: Vec<PathBuf>) -> Job {
@@ -168,7 +189,7 @@ pub(crate) fn remove_any(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() { guard::remove_dir_all(path) } else { guard::remove_file(path) }
 }
 
-pub(crate) fn run_transfer(srcs: &[PathBuf], dst_dir: &Path, cut: bool, shared: &Mutex<Progress>, cancel: &AtomicBool) {
+pub(crate) fn run_transfer(srcs: &[PathBuf], dst_dir: &Path, cut: bool, policy: Conflict, shared: &Mutex<Progress>, cancel: &AtomicBool) {
     let ctx = Ctx { shared, cancel };
     {
         let mut p = shared.lock().unwrap();
@@ -190,7 +211,25 @@ pub(crate) fn run_transfer(srcs: &[PathBuf], dst_dir: &Path, cut: bool, shared: 
             shared.lock().unwrap().done_items += 1; // moving into the same folder is a no-op
             continue;
         }
-        let dst = unique_path(dst_dir, name);
+        let wanted = dst_dir.join(name);
+        let dst = if !wanted.exists() || src.parent() == Some(dst_dir) {
+            unique_path(dst_dir, name)
+        } else {
+            match policy {
+                Conflict::KeepBoth => unique_path(dst_dir, name),
+                Conflict::Skip => {
+                    shared.lock().unwrap().done_items += 1;
+                    continue;
+                }
+                Conflict::Replace => {
+                    if let Err(e) = guard::trash(vec![wanted.clone()]) {
+                        shared.lock().unwrap().errors.push(format!("{label}: cannot replace: {e}"));
+                        continue;
+                    }
+                    wanted
+                }
+            }
+        };
         let result: io::Result<bool> = if dst.starts_with(src) {
             Err(io::Error::other("cannot paste a folder into itself"))
         } else if cut {
@@ -408,8 +447,40 @@ mod tests {
     }
     fn run(srcs: &[PathBuf], dst: &Path, cut: bool) -> Progress {
         let shared = Mutex::new(Progress::default());
-        run_transfer(srcs, dst, cut, &shared, &AtomicBool::new(false));
+        run_transfer(srcs, dst, cut, Conflict::KeepBoth, &shared, &AtomicBool::new(false));
         shared.into_inner().unwrap()
+    }
+
+    fn run_with(srcs: &[PathBuf], dst: &Path, policy: Conflict) -> Progress {
+        let shared = Mutex::new(Progress::default());
+        run_transfer(srcs, dst, false, policy, &shared, &AtomicBool::new(false));
+        shared.into_inner().unwrap()
+    }
+
+    #[test]
+    fn conflict_policies() {
+        let d = fixture("conflict");
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        write(&src.join("a.txt"), "new");
+        write(&dst.join("a.txt"), "old");
+        let srcs = [src.join("a.txt")];
+        assert_eq!(conflicts(&srcs, &dst, false), srcs.to_vec());
+        assert!(conflicts(&srcs, &src, false).is_empty()); // same folder: never a prompt
+
+        let p = run_with(&srcs, &dst, Conflict::Skip);
+        assert_eq!(p.done_items, 1);
+        assert!(p.results.is_empty());
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+
+        run_with(&srcs, &dst, Conflict::KeepBoth);
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(dst.join("a (copy).txt")).unwrap(), "new");
+
+        let p = run_with(&srcs, &dst, Conflict::Replace);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "new");
     }
 
     #[test]
@@ -492,7 +563,7 @@ mod tests {
         fs::create_dir_all(&dst).unwrap();
         write(&d.join("a.txt"), "x");
         let shared = Mutex::new(Progress::default());
-        run_transfer(&[d.join("a.txt")], &dst, false, &shared, &AtomicBool::new(true));
+        run_transfer(&[d.join("a.txt")], &dst, false, Conflict::KeepBoth, &shared, &AtomicBool::new(true));
         let p = shared.into_inner().unwrap();
         assert!(p.cancelled);
         assert!(!dst.join("a.txt").exists());
@@ -520,7 +591,7 @@ mod tests {
         let dst = d.join("dst");
         fs::create_dir_all(&dst).unwrap();
         write(&d.join("a.txt"), "job");
-        let job = spawn_transfer(vec![d.join("a.txt")], dst.clone(), false);
+        let job = spawn_transfer(vec![d.join("a.txt")], dst.clone(), false, Conflict::KeepBoth);
         let start = std::time::Instant::now();
         while !job.is_finished() {
             assert!(start.elapsed().as_secs() < 10, "job never finished");

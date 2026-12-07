@@ -58,6 +58,9 @@ actions!(
         MoveToOther,
         // one-line prompt
         PromptConfirm,
+        ConflictReplace,
+        ConflictSkip,
+        ConflictKeep,
         PromptCancel,
         PromptBackspace,
         PromptDelete,

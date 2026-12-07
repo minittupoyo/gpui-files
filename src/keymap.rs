@@ -129,6 +129,13 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("enter", PromptConfirm, "Confirm"),
         kb("n", PromptCancel, "Confirm"),
         kb("escape", PromptCancel, "Confirm"),
+        // paste conflict: replace / skip / keep both
+        kb("r", ConflictReplace, "Conflict"),
+        kb("s", ConflictSkip, "Conflict"),
+        kb("k", ConflictKeep, "Conflict"),
+        kb("enter", ConflictKeep, "Conflict"),
+        kb("escape", PromptCancel, "Conflict"),
+        kb("n", PromptCancel, "Conflict"),
     ];
     if profile == Profile::Vim {
         b.extend([

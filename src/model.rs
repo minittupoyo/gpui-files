@@ -112,11 +112,13 @@ pub enum PromptKind {
     Delete,
     /// Yes/no: delete for good.
     DeletePermanent,
+    /// Paste found items with the same names (`Prompt::text` is a label for them).
+    Conflict,
 }
 
 impl PromptKind {
     pub fn is_confirm(self) -> bool {
-        matches!(self, Self::Delete | Self::DeletePermanent)
+        matches!(self, Self::Delete | Self::DeletePermanent | Self::Conflict)
     }
 }
 

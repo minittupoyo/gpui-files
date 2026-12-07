@@ -58,6 +58,8 @@ pub struct Explorer {
     pub filter: String,
     pub sel: Selection,
     show_hidden: bool,
+    /// Transfer waiting for the user's answer to a name conflict.
+    pending: Option<(Vec<PathBuf>, bool)>,
     /// Column widths: size, type, date.
     col_w: [f32; 3],
     /// List view: names only, no detail columns.
@@ -101,6 +103,7 @@ impl Explorer {
             filter: String::new(),
             sel: Selection::default(),
             show_hidden: false,
+            pending: None,
             col_w: [SIZE_W, TYPE_W, DATE_W],
             compact: false,
             col_drag: None,
@@ -590,7 +593,34 @@ impl Explorer {
         if paths.is_empty() || self.busy(cx) {
             return;
         }
-        self.start_job(ops::spawn_transfer(paths, self.dir.clone(), cut), cx);
+        let clashes = ops::conflicts(&paths, &self.dir, cut);
+        if clashes.is_empty() {
+            self.start_job(ops::spawn_transfer(paths, self.dir.clone(), cut, ops::Conflict::KeepBoth), cx);
+            return;
+        }
+        let label = match clashes.as_slice() {
+            [one] => format!("\"{}\"", one.file_name().unwrap_or_default().to_string_lossy()),
+            many => format!("{} items", many.len()),
+        };
+        self.pending = Some((paths, cut));
+        self.open_prompt(PromptKind::Conflict, label, cx);
+    }
+
+    fn resolve_conflict(&mut self, policy: ops::Conflict, cx: &mut Context<Self>) {
+        self.prompt = None;
+        if let Some((paths, cut)) = self.pending.take() {
+            self.start_job(ops::spawn_transfer(paths, self.dir.clone(), cut, policy), cx);
+        }
+        cx.notify();
+    }
+    fn on_conflict_replace(&mut self, _: &ConflictReplace, _: &mut Window, cx: &mut Context<Self>) {
+        self.resolve_conflict(ops::Conflict::Replace, cx);
+    }
+    fn on_conflict_skip(&mut self, _: &ConflictSkip, _: &mut Window, cx: &mut Context<Self>) {
+        self.resolve_conflict(ops::Conflict::Skip, cx);
+    }
+    fn on_conflict_keep(&mut self, _: &ConflictKeep, _: &mut Window, cx: &mut Context<Self>) {
+        self.resolve_conflict(ops::Conflict::KeepBoth, cx);
     }
 
     fn finish_job(&mut self, cx: &mut Context<Self>) {
@@ -839,6 +869,7 @@ impl Explorer {
 
     fn on_prompt_cancel(&mut self, _: &PromptCancel, _: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
+        self.pending = None;
         if self.prompt.as_ref().is_some_and(|p| p.kind == PromptKind::Filter) {
             self.filter.clear();
             self.rebuild_view();
@@ -962,6 +993,7 @@ impl Explorer {
                     self.start_job(ops::spawn_trash(paths), cx);
                 }
             }
+            PromptKind::Conflict => {} // answered with r / s / k, never confirmed
             PromptKind::DeletePermanent => {
                 let paths = self.targets();
                 if !paths.is_empty() && !self.busy(cx) {
@@ -1040,6 +1072,7 @@ impl Render for Explorer {
         let ctx = match &self.prompt {
             None if self.picker.is_some() => "Picker",
             None => "Explorer",
+            Some(p) if p.kind == PromptKind::Conflict => "Conflict",
             Some(p) if p.kind.is_confirm() => "Confirm",
             Some(_) => "Prompt",
         };
@@ -1368,6 +1401,9 @@ impl Render for Explorer {
             .on_action(cx.listener(Self::on_pick_move_up))
             .on_action(cx.listener(Self::on_pick_move_down))
             .on_action(cx.listener(Self::on_prompt_confirm))
+            .on_action(cx.listener(Self::on_conflict_replace))
+            .on_action(cx.listener(Self::on_conflict_skip))
+            .on_action(cx.listener(Self::on_conflict_keep))
             .on_action(cx.listener(Self::on_prompt_cancel))
             .on_action(cx.listener(Self::on_prompt_backspace))
             .on_action(cx.listener(Self::on_prompt_delete))
@@ -1401,6 +1437,9 @@ impl Render for Explorer {
                         Some(p) if p.kind == PromptKind::Delete => {
                             format!("Move \"{}\" to the recycle bin?  y / n", p.text)
                         }
+                        Some(p) if p.kind == PromptKind::Conflict => {
+                            format!("{} exists: r replace · s skip · k keep both", p.text)
+                        }
                         Some(p) if p.kind == PromptKind::DeletePermanent => {
                             format!("PERMANENTLY delete \"{}\"? This cannot be undone.  y / n", p.text)
                         }
@@ -1411,7 +1450,7 @@ impl Render for Explorer {
                                 PromptKind::Rename => "Rename: ",
                                 PromptKind::NewFolder => "New folder: ",
                                 PromptKind::BulkRename => "Rename (find=>replace): ",
-                                PromptKind::Delete | PromptKind::DeletePermanent => unreachable!(),
+                                PromptKind::Delete | PromptKind::DeletePermanent | PromptKind::Conflict => unreachable!(),
                             };
                             format!("{label}{}▏{}", &p.text[..p.cursor], &p.text[p.cursor..])
                         }
