@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    Action, App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, NavigationDirection, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
-    Task, UniformListScrollHandle, Window, div, prelude::*, px, relative, rgb, rgba, uniform_list,
+    Task, UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
 use notify::{RecursiveMode, Watcher};
 
@@ -37,6 +37,19 @@ enum Col {
     Date,
 }
 
+/// One entry of the right-click menu.
+struct MenuItem {
+    label: &'static str,
+    hint: &'static str,
+    action: Box<dyn Action>,
+}
+
+/// The right-click menu, anchored at a window position.
+struct Menu {
+    pos: Point<Pixels>,
+    items: Vec<MenuItem>,
+}
+
 /// A rubber-band selection in progress (mouse pressed in the list).
 struct Drag {
     /// Press position in window coordinates.
@@ -60,6 +73,7 @@ pub struct Explorer {
     show_hidden: bool,
     /// Transfer waiting for the user's answer to a name conflict.
     pending: Option<(Vec<PathBuf>, bool)>,
+    menu: Option<Menu>,
     /// Column widths: size, type, date.
     col_w: [f32; 3],
     /// List view: names only, no detail columns.
@@ -104,6 +118,7 @@ impl Explorer {
             sel: Selection::default(),
             show_hidden: false,
             pending: None,
+            menu: None,
             col_w: [SIZE_W, TYPE_W, DATE_W],
             compact: false,
             col_drag: None,
@@ -448,6 +463,41 @@ impl Explorer {
         let handle = self.scroll.0.borrow().base_handle.clone();
         let content_y = y - handle.bounds().origin.y - handle.offset().y;
         (content_y / px(ROW_HEIGHT)).floor() as isize
+    }
+
+    fn on_context_menu(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle);
+        if self.prompt.is_some() || self.picker.is_some() {
+            return;
+        }
+        let row = self.row_at(ev.position.y);
+        let item = |label, hint, action: Box<dyn Action>| MenuItem { label, hint, action };
+        let on_row = row >= 0 && (row as usize) < self.entries.len();
+        if on_row {
+            if !self.sel.contains(row as usize) {
+                self.sel.select_only(row as usize);
+            }
+        } else {
+            self.sel.clear();
+        }
+        let items = if on_row {
+            vec![
+                item("Open", "Enter", Box::new(OpenSelected)),
+                item("Cut", "Ctrl+X", Box::new(CutEntry)),
+                item("Copy", "Ctrl+C", Box::new(CopyEntry)),
+                item("Paste", "Ctrl+V", Box::new(PasteEntry)),
+                item("Rename", "F2", Box::new(StartRename)),
+                item("Delete", "Del", Box::new(DeleteToTrash)),
+            ]
+        } else {
+            vec![
+                item("New folder", "Ctrl+Shift+N", Box::new(StartNewFolder)),
+                item("Paste", "Ctrl+V", Box::new(PasteEntry)),
+                item("Refresh", "F5", Box::new(Refresh)),
+            ]
+        };
+        self.menu = Some(Menu { pos: ev.position, items });
+        cx.notify();
     }
 
     fn on_list_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -869,6 +919,7 @@ impl Explorer {
 
     fn on_prompt_cancel(&mut self, _: &PromptCancel, _: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
+        self.menu = None;
         self.pending = None;
         if self.prompt.as_ref().is_some_and(|p| p.kind == PromptKind::Filter) {
             self.filter.clear();
@@ -1070,6 +1121,7 @@ impl Render for Explorer {
         let focused = self.focus_handle.contains_focused(window, cx);
         let editing = self.prompt.is_some();
         let ctx = match &self.prompt {
+            None if self.menu.is_some() => "Menu",
             None if self.picker.is_some() => "Picker",
             None => "Explorer",
             Some(p) if p.kind == PromptKind::Conflict => "Conflict",
@@ -1316,6 +1368,7 @@ impl Render for Explorer {
             .min_h_0()
             .w_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_list_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_context_menu))
             .on_mouse_move(cx.listener(Self::on_list_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
@@ -1334,6 +1387,47 @@ impl Render for Explorer {
                 )
             });
 
+        let menu_el = self.menu.as_ref().map(|m| {
+            let mut col = div()
+                .id("context-menu")
+                .occlude()
+                .min_w(px(190.))
+                .py_1()
+                .bg(rgb(0x2d2d30))
+                .border_1()
+                .border_color(rgb(0x555555))
+                .rounded_md()
+                .shadow_lg()
+                .text_color(rgb(0xd4d4d4))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }));
+            for (i, it) in m.items.iter().enumerate() {
+                let action = it.action.boxed_clone();
+                col = col.child(
+                    div()
+                        .id(("menu-item", i))
+                        .flex()
+                        .justify_between()
+                        .gap_6()
+                        .px_3()
+                        .h(px(26.))
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgb(0x094771)))
+                        .child(it.label)
+                        .child(div().text_sm().text_color(rgb(0x9a9a9a)).child(it.hint))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.menu = None;
+                            window.focus(&this.focus_handle);
+                            window.dispatch_action(action.boxed_clone(), cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            deferred(anchored().position(m.pos).snap_to_window().child(col)).with_priority(1)
+        });
         let progress = self.job.as_ref().map(|j| (j.kind, j.snapshot()));
         let sel_bytes: u64 = self.sel.indices().filter_map(|i| self.entries.get(i)).filter_map(|e| e.size).sum();
         let mut status = format!("{} items", self.entries.len());
@@ -1460,6 +1554,7 @@ impl Render for Explorer {
                         None => self.dir.display().to_string(),
                     })),))
             .when(self.picker.is_none(), |d| d.child(header).child(list_area))
+            .when_some(menu_el, |d, m| d.child(m))
             .when_some(self.picker.as_ref(), |d, p| {
                 d.child(
                     div()

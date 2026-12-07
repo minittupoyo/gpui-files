@@ -132,6 +132,11 @@ function Mouse-Click([int]$X, [int]$Y, [switch]$Ctrl, [switch]$Shift, [int]$Coun
   Hold-Modifiers -Ctrl:$Ctrl -Shift:$Shift -Down $false
   Start-Sleep -Milliseconds 300
 }
+function Mouse-RightClick([int]$X, [int]$Y) {
+  Move-MouseTo $X $Y
+  [W]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40   # right down
+  [W]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300  # right up
+}
 function Mouse-Drag([int]$X1, [int]$Y1, [int]$X2, [int]$Y2, [switch]$Ctrl) {
   Move-MouseTo $X1 $Y1
   Hold-Modifiers -Ctrl:$Ctrl -Down $true

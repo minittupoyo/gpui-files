@@ -22,6 +22,24 @@ try {
   Send-Keys '^v'; Send-Keys 'r'               # replace
   Wait-Until { (Text 'mydir\alpha.txt') -eq 'new' } 'replace'
   Save-Shot 'p4-2-after-replace' | Out-Null
+  # ---- context menu (left pane, alpha.txt row) ----
+  Mouse-RightClick 350 154
+  Save-Shot 'p4-3-context-menu' | Out-Null
+  Mouse-Click 385 302                          # Delete -> recycle bin
+  Save-Shot 'p4-3b-after-delete-click' | Out-Null
+  Wait-Until { -not (Test-Path -LiteralPath (Join-Path $script:Fixture 'alpha.txt')) } 'menu delete'
+  Send-Keys '^z' 1500
+  Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'alpha.txt') } 'undo menu delete'
+  # blank-space menu: New folder, typed name, Enter
+  Mouse-RightClick 400 450
+  Save-Shot 'p4-4-blank-menu' | Out-Null
+  Mouse-Click 420 468                          # first item: New folder
+  Send-Keys 'FromMenu'; Send-Keys '{ENTER}'
+  Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'FromMenu') } 'menu new folder'
+  # Esc closes the menu without acting
+  Mouse-RightClick 350 154
+  Send-Keys '{ESC}'
+  Save-Shot 'p4-5-menu-closed' | Out-Null
   Complete-Test
   Write-Host 'PASS'
 } catch {

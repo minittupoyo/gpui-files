@@ -129,6 +129,7 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("enter", PromptConfirm, "Confirm"),
         kb("n", PromptCancel, "Confirm"),
         kb("escape", PromptCancel, "Confirm"),
+        kb("escape", PromptCancel, "Menu"),
         // paste conflict: replace / skip / keep both
         kb("r", ConflictReplace, "Conflict"),
         kb("s", ConflictSkip, "Conflict"),
