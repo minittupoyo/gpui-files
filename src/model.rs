@@ -72,6 +72,7 @@ pub enum SortKey {
     Name,
     Size,
     Modified,
+    Type,
 }
 
 impl SortKey {
@@ -79,7 +80,8 @@ impl SortKey {
         match self {
             Self::Name => Self::Size,
             Self::Size => Self::Modified,
-            Self::Modified => Self::Name,
+            Self::Modified => Self::Type,
+            Self::Type => Self::Name,
         }
     }
 }
@@ -92,6 +94,7 @@ pub fn sort_entries(entries: &mut [Entry], key: SortKey, asc: bool) {
             SortKey::Name => by_name(),
             SortKey::Size => a.size.cmp(&b.size).then_with(by_name),
             SortKey::Modified => a.modified.cmp(&b.modified).then_with(by_name),
+            SortKey::Type => type_label(a).to_lowercase().cmp(&type_label(b).to_lowercase()).then_with(by_name),
         };
         b.is_dir.cmp(&a.is_dir).then(if asc { ord } else { ord.reverse() })
     });
@@ -229,5 +232,68 @@ mod tests {
         let a = all.iter().find(|e| e.name == "a.txt").unwrap();
         assert_eq!((a.is_dir, a.size), (false, Some(3)));
         assert!(all.iter().find(|e| e.name == "sub").unwrap().is_dir);
+    }
+}
+
+fn extension(name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_lowercase())
+}
+
+/// Explorer-style type column text: "File folder", "TXT File", "File".
+pub fn type_label(e: &Entry) -> String {
+    if e.is_dir {
+        return "File folder".to_string();
+    }
+    match extension(&e.name) {
+        Some(ext) => format!("{} File", ext.to_uppercase()),
+        None => "File".to_string(),
+    }
+}
+
+/// Icon glyph and colour for an entry, chosen by extension category.
+pub fn icon_for(e: &Entry) -> (&'static str, u32) {
+    if e.is_dir {
+        return ("\u{1F4C1}", 0xe8b64a);
+    }
+    match extension(&e.name).as_deref() {
+        Some("png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico") => ("\u{1F5BC}", 0x4ec9b0),
+        Some("mp3" | "wav" | "flac" | "ogg" | "m4a") => ("\u{1F3B5}", 0xc586c0),
+        Some("mp4" | "mkv" | "avi" | "mov" | "webm") => ("\u{1F3AC}", 0xc586c0),
+        Some("zip" | "7z" | "rar" | "tar" | "gz") => ("\u{1F4E6}", 0xdcdcaa),
+        Some("exe" | "msi" | "bat" | "cmd" | "ps1") => ("\u{2699}", 0x9cdcfe),
+        Some("rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "go" | "java" | "toml" | "json" | "yml" | "yaml") => ("\u{1F4DD}", 0x9cdcfe),
+        _ => ("\u{1F4C4}", 0xd4d4d4),
+    }
+}
+
+#[cfg(test)]
+mod type_tests {
+    use super::*;
+
+    fn file(name: &str) -> Entry {
+        Entry { name: name.to_string().into(), is_dir: false, size: Some(1), modified: None }
+    }
+
+    #[test]
+    fn type_labels() {
+        assert_eq!(type_label(&file("a.txt")), "TXT File");
+        assert_eq!(type_label(&file("Makefile")), "File");
+        assert_eq!(type_label(&file(".gitignore")), "File"); // dot-file, no extension
+        assert_eq!(type_label(&Entry { is_dir: true, ..file("d") }), "File folder");
+    }
+
+    #[test]
+    fn icons_by_category() {
+        assert_ne!(icon_for(&file("a.png")).0, icon_for(&file("a.txt")).0);
+        assert_eq!(icon_for(&file("A.PNG")), icon_for(&file("b.png")));
+    }
+
+    #[test]
+    fn sort_by_type_groups_extensions() {
+        let mut v = vec![file("b.txt"), file("a.zip"), file("c.md")];
+        sort_entries(&mut v, SortKey::Type, true);
+        let names: Vec<_> = v.iter().map(|e| e.name.to_string()).collect();
+        assert_eq!(names, ["c.md", "b.txt", "a.zip"]);
     }
 }

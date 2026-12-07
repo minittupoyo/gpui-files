@@ -39,6 +39,7 @@ actions!(
         // view
         ToggleHidden,
         ToggleTree,
+        ToggleView,
         CycleSort,
         ReverseSort,
         StartFilter,

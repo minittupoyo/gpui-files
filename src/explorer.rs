@@ -25,8 +25,17 @@ use crate::typeahead::TypeAhead;
 
 const ROW_HEIGHT: f32 = 28.0;
 const ICON_W: f32 = 22.0;
-const SIZE_W: f32 = 84.0;
-const DATE_W: f32 = 132.0;
+const SIZE_W: f32 = 62.0;
+const TYPE_W: f32 = 84.0;
+const DATE_W: f32 = 122.0;
+
+/// Resizable detail columns (their handles sit on the left edge of the column).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Col {
+    Size,
+    Type,
+    Date,
+}
 
 /// A rubber-band selection in progress (mouse pressed in the list).
 struct Drag {
@@ -49,6 +58,11 @@ pub struct Explorer {
     pub filter: String,
     pub sel: Selection,
     show_hidden: bool,
+    /// Column widths: size, type, date.
+    col_w: [f32; 3],
+    /// List view: names only, no detail columns.
+    compact: bool,
+    col_drag: Option<(Col, Pixels, f32)>,
     sort_key: SortKey,
     sort_asc: bool,
     pub prompt: Option<Prompt>,
@@ -87,6 +101,9 @@ impl Explorer {
             filter: String::new(),
             sel: Selection::default(),
             show_hidden: false,
+            col_w: [SIZE_W, TYPE_W, DATE_W],
+            compact: false,
+            col_drag: None,
             sort_key: SortKey::Name,
             sort_asc: true,
             prompt: None,
@@ -529,6 +546,20 @@ impl Explorer {
     fn on_reverse_sort(&mut self, _: &ReverseSort, _: &mut Window, cx: &mut Context<Self>) {
         self.sort_asc = !self.sort_asc;
         self.rebuild_view();
+        cx.notify();
+    }
+    fn on_toggle_view(&mut self, _: &ToggleView, _: &mut Window, cx: &mut Context<Self>) {
+        self.compact = !self.compact;
+        cx.notify();
+    }
+    fn on_col_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((col, x0, w0)) = self.col_drag else { return };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.col_drag = None;
+            return;
+        }
+        let w = (w0 + f32::from(x0 - ev.position.x)).clamp(48., 420.);
+        self.col_w[col as usize] = w;
         cx.notify();
     }
     fn on_toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
@@ -1016,6 +1047,7 @@ impl Render for Explorer {
         let head = |label: &'static str, key: SortKey, cx: &mut Context<Self>| {
             div()
                 .id(label)
+                .whitespace_nowrap()
                 .cursor_pointer()
                 .hover(|d| d.text_color(rgb(0xffffff)))
                 .child(SharedString::from(if self.sort_key == key {
@@ -1028,6 +1060,32 @@ impl Render for Explorer {
                         this.set_sort(key, cx);
                     }
                 }))
+        };
+        let col_cell = |col: Col, w: f32, right: bool, label: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
+            div()
+                .relative()
+                .w(px(w))
+                .flex_none()
+                .flex()
+                .when(right, |d| d.justify_end())
+                .child(label)
+                .child(
+                    div()
+                        .id(("col-handle", col as usize))
+                        .absolute()
+                        .left(px(-4.))
+                        .top_0()
+                        .h_full()
+                        .w(px(8.))
+                        .cursor_col_resize()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.col_drag = Some((col, ev.position.x, this.col_w[col as usize]));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
         };
         let header = div()
             .flex()
@@ -1042,15 +1100,11 @@ impl Render for Explorer {
             .border_color(rgb(0x3c3c3c))
             .child(div().w(px(ICON_W)).flex_none())
             .child(div().flex_1().min_w_0().child(head("Name", SortKey::Name, cx)))
-            .child(
-                div()
-                    .w(px(SIZE_W))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(head("Size", SortKey::Size, cx)),
-            )
-            .child(div().w(px(DATE_W)).flex_none().child(head("Modified", SortKey::Modified, cx)));
+            .when(!self.compact, |d| {
+                d.child(col_cell(Col::Size, self.col_w[0], true, head("Size", SortKey::Size, cx), cx))
+                    .child(col_cell(Col::Type, self.col_w[1], false, head("Type", SortKey::Type, cx), cx))
+                    .child(col_cell(Col::Date, self.col_w[2], false, head("Modified", SortKey::Modified, cx), cx))
+            });
         let nav_button = |id: &'static str, glyph: &'static str, enabled: bool, cx: &mut Context<Self>,
                           act: fn(&mut Self, &mut Context<Self>)| {
             div()
@@ -1165,7 +1219,8 @@ impl Render for Explorer {
                                 div()
                                     .w(px(ICON_W))
                                     .flex_none()
-                                    .child(if e.is_dir { "📁" } else { "📄" }),
+                                    .text_color(rgb(model::icon_for(e).1))
+                                    .child(model::icon_for(e).0),
                             )
                             .child(
                                 div()
@@ -1176,25 +1231,38 @@ impl Render for Explorer {
                                     .text_ellipsis()
                                     .child(e.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .w(px(SIZE_W))
-                                    .flex_none()
-                                    .whitespace_nowrap()
-                                    .text_right()
-                                    .text_sm()
-                                    .text_color(rgb(0x808080))
-                                    .child(e.size.map(format_size).unwrap_or_default()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(DATE_W))
-                                    .flex_none()
-                                    .whitespace_nowrap()
-                                    .text_sm()
-                                    .text_color(rgb(0x808080))
-                                    .child(e.modified.map(format_time).unwrap_or_default()),
-                            )
+                            .when(!this.compact, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(this.col_w[0]))
+                                        .flex_none()
+                                        .whitespace_nowrap()
+                                        .text_right()
+                                        .text_sm()
+                                        .text_color(rgb(0x808080))
+                                        .child(e.size.map(format_size).unwrap_or_default()),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(this.col_w[1]))
+                                        .flex_none()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_sm()
+                                        .text_color(rgb(0x808080))
+                                        .child(SharedString::from(model::type_label(e))),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(this.col_w[2]))
+                                        .flex_none()
+                                        .whitespace_nowrap()
+                                        .text_sm()
+                                        .text_color(rgb(0x808080))
+                                        .child(e.modified.map(format_time).unwrap_or_default()),
+                                )
+                            })
                     })
                     .collect()
             }),
@@ -1274,6 +1342,9 @@ impl Render for Explorer {
             .on_action(cx.listener(Self::on_go_forward))
             .on_action(cx.listener(Self::on_refresh))
             .on_action(cx.listener(Self::on_toggle_hidden))
+            .on_action(cx.listener(Self::on_toggle_view))
+            .on_mouse_move(cx.listener(Self::on_col_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.col_drag = None))
             .on_action(cx.listener(Self::on_cycle_sort))
             .on_action(cx.listener(Self::on_reverse_sort))
             .on_action(cx.listener(Self::on_edit_path))

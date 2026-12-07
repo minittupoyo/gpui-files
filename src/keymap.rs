@@ -90,6 +90,7 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("ctrl-shift-d", ShowDrives, E),
         kb("ctrl-h", ToggleHidden, E),
         kb("ctrl-shift-e", ToggleTree, E),
+        kb("ctrl-shift-l", ToggleView, E),
         // file operations
         kb("f2", StartRename, E),
         kb("ctrl-shift-r", StartBulkRename, E),
