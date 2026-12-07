@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
+    MouseDownEvent, MouseMoveEvent, NavigationDirection, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
     Task, UniformListScrollHandle, Window, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
 use notify::{RecursiveMode, Watcher};
@@ -236,13 +236,25 @@ impl Explorer {
         }
     }
     fn on_go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_back(cx);
+    }
+    fn on_go_forward(&mut self, _: &GoForward, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_forward(cx);
+    }
+    fn go_up(&mut self, cx: &mut Context<Self>) {
+        if let Some(parent) = self.dir.parent() {
+            let name = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            self.navigate(parent.to_path_buf(), name.as_deref(), cx);
+        }
+    }
+    fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(target) = self.history.back(self.dir.clone()) {
             if !self.go_to(target.clone(), None, false, cx) {
                 self.history.undo_back(target);
             }
         }
     }
-    fn on_go_forward(&mut self, _: &GoForward, _: &mut Window, cx: &mut Context<Self>) {
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
         if let Some(target) = self.history.forward(self.dir.clone()) {
             if !self.go_to(target.clone(), None, false, cx) {
                 self.history.undo_forward(target);
@@ -1039,6 +1051,93 @@ impl Render for Explorer {
                     .child(head("Size", SortKey::Size, cx)),
             )
             .child(div().w(px(DATE_W)).flex_none().child(head("Modified", SortKey::Modified, cx)));
+        let nav_button = |id: &'static str, glyph: &'static str, enabled: bool, cx: &mut Context<Self>,
+                          act: fn(&mut Self, &mut Context<Self>)| {
+            div()
+                .id(id)
+                .w(px(26.))
+                .h(px(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .text_color(if enabled { rgb(0xd4d4d4) } else { rgb(0x5a5a5a) })
+                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(rgb(0x3a3d41))))
+                .child(glyph)
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    if enabled && ev.standard_click() {
+                        act(this, cx);
+                    }
+                }))
+        };
+        let crumbs = crate::crumbs::breadcrumbs(&self.dir);
+        let last = crumbs.len().saturating_sub(1);
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .bg(rgb(0x252526))
+            .border_b_1()
+            .border_color(rgb(0x3c3c3c))
+            .child(nav_button("nav-back", "◀", self.history.can_back(), cx, Self::go_back))
+            .child(nav_button("nav-fwd", "▶", self.history.can_forward(), cx, Self::go_forward))
+            .child(nav_button("nav-up", "▲", self.dir.parent().is_some(), cx, Self::go_up));
+        let mut trail = div()
+            .id("crumbs")
+            .flex_1()
+            .min_w_0()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .px_1()
+            .rounded_sm()
+            .bg(rgb(0x1e1e1e))
+            .whitespace_nowrap()
+            .cursor_text()
+            // a click on the empty part of the bar edits the path, as in Explorer
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                if ev.standard_click() {
+                    this.on_edit_path(&EditPath, window, cx);
+                }
+            }));
+        // Long paths keep the last few segments visible (the current folder matters most).
+        const SHOWN: usize = 4;
+        let skip = crumbs.len().saturating_sub(SHOWN);
+        if skip > 0 {
+            trail = trail.child(div().px_1().text_color(rgb(0x6a6a6a)).child("…"));
+        }
+        for (i, (label, target)) in crumbs.into_iter().enumerate().skip(skip) {
+            if i > 0 {
+                trail = trail.child(div().px_1().text_color(rgb(0x6a6a6a)).child("›"));
+            }
+            trail = trail.child(
+                div()
+                    .id(("crumb", i))
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(0x3a3d41)))
+                    .when(i == last, |d| d.text_color(rgb(0xffffff)))
+                    .child(SharedString::from(label))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        window.focus(&this.focus_handle);
+                        if ev.standard_click() && target != this.dir {
+                            this.navigate(target.clone(), None, cx);
+                        }
+                        cx.stop_propagation();
+                    })),
+            );
+        }
+        if !self.filter.is_empty() {
+            trail = trail.child(
+                div().pl_3().text_color(rgb(0xe5c07b)).child(SharedString::from(format!("[filter: {}]", self.filter))),
+            );
+        }
+        bar = bar.child(trail);
         let list = uniform_list(
             "entries",
             self.entries.len(),
@@ -1208,12 +1307,15 @@ impl Render for Explorer {
             .on_action(cx.listener(Self::on_prompt_paste))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.focus_handle)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| this.go_back(cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.go_forward(cx)))
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(0x1e1e1e))
             .text_color(rgb(0xd4d4d4))
-            .child(
+            .when(self.prompt.is_none(), |d| d.child(bar))
+            .when(self.prompt.is_some(), |d| d.child(
                 div()
                     .px_3()
                     .py_2()
@@ -1246,8 +1348,7 @@ impl Render for Explorer {
                             format!("{}   [filter: {}]", self.dir.display(), self.filter)
                         }
                         None => self.dir.display().to_string(),
-                    })),
-            )
+                    })),))
             .when(self.picker.is_none(), |d| d.child(header).child(list_area))
             .when_some(self.picker.as_ref(), |d, p| {
                 d.child(

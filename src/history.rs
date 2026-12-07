@@ -22,11 +22,9 @@ impl NavHistory {
         self.forward.clear();
     }
 
-    #[cfg(test)]
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }
-    #[cfg(test)]
     pub fn can_forward(&self) -> bool {
         !self.forward.is_empty()
     }

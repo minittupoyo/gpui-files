@@ -1,5 +1,6 @@
 mod actions;
 mod config;
+mod crumbs;
 mod explorer;
 mod guard;
 mod history;
