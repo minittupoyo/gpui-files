@@ -17,9 +17,15 @@ public class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   public struct RECT { public int L,T,R,B; }
 }
 "@
+# Physical pixels everywhere, so window coordinates match the screenshots.
+[W]::SetProcessDPIAware() | Out-Null
 
 $script:Root    = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $script:Exe     = if ($env:GPUI_FILES_EXE) { $env:GPUI_FILES_EXE } else { Join-Path $script:Root 'target\debug\gpui-files.exe' }
@@ -100,6 +106,45 @@ function Send-Keys([string]$Keys, [int]$Wait = 400) {
 function ConvertTo-SendKeysText([string]$Text) {
   # SendKeys treats + ^ % ~ ( ) { } [ ] specially; wrap each in braces to type it literally.
   return [regex]::Replace($Text, '[+^%~(){}\[\]]', { param($m) '{' + $m.Value + '}' })
+}
+
+# ---- mouse (always inside the app window; the real cursor moves, so don't touch the mouse meanwhile)
+$script:VK_CONTROL = 0x11; $script:VK_SHIFT = 0x10
+function Move-MouseTo([int]$X, [int]$Y) {
+  Assert-Focus
+  $r = New-Object W+RECT; [W]::GetWindowRect($script:Handle, [ref]$r) | Out-Null
+  if ($X -lt 0 -or $Y -lt 0 -or $X -ge ($r.R - $r.L) -or $Y -ge ($r.B - $r.T)) { Fail "mouse target ($X,$Y) is outside the app window" }
+  [W]::SetCursorPos($r.L + $X, $r.T + $Y) | Out-Null
+  Start-Sleep -Milliseconds 80
+}
+function Hold-Modifiers([switch]$Ctrl, [switch]$Shift, [bool]$Down) {
+  $flag = if ($Down) { 0 } else { 2 }
+  if ($Ctrl)  { [W]::keybd_event($script:VK_CONTROL, 0, $flag, [UIntPtr]::Zero) }
+  if ($Shift) { [W]::keybd_event($script:VK_SHIFT, 0, $flag, [UIntPtr]::Zero) }
+}
+function Mouse-Click([int]$X, [int]$Y, [switch]$Ctrl, [switch]$Shift, [int]$Count = 1) {
+  Move-MouseTo $X $Y
+  Hold-Modifiers -Ctrl:$Ctrl -Shift:$Shift -Down $true
+  for ($i = 0; $i -lt $Count; $i++) {
+    [W]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40   # left down
+    [W]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80   # left up
+  }
+  Hold-Modifiers -Ctrl:$Ctrl -Shift:$Shift -Down $false
+  Start-Sleep -Milliseconds 300
+}
+function Mouse-Drag([int]$X1, [int]$Y1, [int]$X2, [int]$Y2, [switch]$Ctrl) {
+  Move-MouseTo $X1 $Y1
+  Hold-Modifiers -Ctrl:$Ctrl -Down $true
+  [W]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
+  $steps = 8
+  for ($i = 1; $i -le $steps; $i++) {
+    Move-MouseTo ([int]($X1 + ($X2 - $X1) * $i / $steps)) ([int]($Y1 + ($Y2 - $Y1) * $i / $steps))
+    Start-Sleep -Milliseconds 40
+  }
+  Start-Sleep -Milliseconds 100
+  [W]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Hold-Modifiers -Ctrl:$Ctrl -Down $false
+  Start-Sleep -Milliseconds 300
 }
 
 function Save-Shot([string]$Name) {

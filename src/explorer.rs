@@ -4,12 +4,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render,
-    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px, relative,
-    rgb, uniform_list,
+    App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
+    Task, UniformListScrollHandle, Window, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
 use notify::{RecursiveMode, Watcher};
 
@@ -17,14 +17,29 @@ use crate::actions::*;
 use crate::config::{Bookmarks, FileClipboard, list_drives, save_bookmarks};
 use crate::guard;
 use crate::history::NavHistory;
+use crate::keymap::Profile;
 use crate::model::{self, Entry, Picker, Prompt, PromptKind, SortKey, format_size, format_time};
 use crate::ops::{self, Job, JobKind, UndoBatch, UndoOp, UndoStack};
 use crate::selection::{MoveMode, Selection};
+use crate::typeahead::TypeAhead;
 
 const ROW_HEIGHT: f32 = 28.0;
 const ICON_W: f32 = 22.0;
 const SIZE_W: f32 = 84.0;
 const DATE_W: f32 = 132.0;
+
+/// A rubber-band selection in progress (mouse pressed in the list).
+struct Drag {
+    /// Press position in window coordinates.
+    start_win: Point<Pixels>,
+    /// Press position relative to the top of the (scrolled) list content.
+    start_content_y: Pixels,
+    cur_win: Point<Pixels>,
+    /// Rows that were selected before the drag (kept when Ctrl is held).
+    base: Vec<usize>,
+    /// True once the pointer moved far enough to count as a drag rather than a click.
+    active: bool,
+}
 
 pub struct Explorer {
     pub dir: PathBuf,
@@ -43,6 +58,10 @@ pub struct Explorer {
     pub focus_handle: FocusHandle,
     scroll: UniformListScrollHandle,
     history: NavHistory,
+    typeahead: TypeAhead,
+    drag: Option<Drag>,
+    /// Set when a drag finished so the click that follows it doesn't reset the selection.
+    suppress_click: bool,
     job: Option<Job>,
     watcher: Option<notify::RecommendedWatcher>,
     /// Set by the watcher thread when something changed in `dir`.
@@ -77,6 +96,9 @@ impl Explorer {
             focus_handle: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             history: NavHistory::default(),
+            typeahead: TypeAhead::default(),
+            drag: None,
+            suppress_click: false,
             job: None,
             watcher: None,
             dirty: Arc::new(AtomicBool::new(false)),
@@ -314,6 +336,10 @@ impl Explorer {
     }
     /// Space: select the focused row if it isn't selected yet.
     fn on_select_focused(&mut self, _: &SelectFocused, _: &mut Window, cx: &mut Context<Self>) {
+        if self.typeahead.active(Instant::now()) {
+            self.type_ahead(" ", cx); // a space inside a name being typed
+            return;
+        }
         if !self.entries.is_empty() && !self.sel.contains(self.sel.focus()) {
             self.sel.toggle(self.sel.focus());
             cx.notify();
@@ -345,13 +371,14 @@ impl Explorer {
             self.filter.clear();
             self.rebuild_view();
             self.sel.clear();
+            self.typeahead.clear();
         }
         cx.notify();
     }
 
     /// Click: plain = select, Ctrl = toggle, Shift = range, Ctrl+Shift = add range. Double-click opens.
     fn on_row_click(&mut self, ix: usize, ev: &ClickEvent, cx: &mut Context<Self>) {
-        if !ev.standard_click() || ix >= self.entries.len() {
+        if std::mem::take(&mut self.suppress_click) || !ev.standard_click() || ix >= self.entries.len() {
             return;
         }
         let m = ev.modifiers();
@@ -367,6 +394,82 @@ impl Explorer {
             (false, false) => self.sel.select_only(ix),
         }
         self.scroll_into_view();
+        cx.notify();
+    }
+
+    /// Type-ahead: jump to the next name starting with what was typed.
+    fn type_ahead(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.typeahead.push(text, Instant::now());
+        let hit = {
+            let names: Vec<&str> = self.entries.iter().map(|e| e.name.as_ref()).collect();
+            self.typeahead.find(&names, self.sel.focus(), self.sel.contains(self.sel.focus()))
+        };
+        if let Some(ix) = hit {
+            self.sel.select_only(ix);
+            self.scroll_into_view();
+            cx.notify();
+        }
+    }
+
+    /// Row under a window-space y coordinate (may be past the last row).
+    fn row_at(&self, y: Pixels) -> isize {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let content_y = y - handle.bounds().origin.y - handle.offset().y;
+        (content_y / px(ROW_HEIGHT)).floor() as isize
+    }
+
+    fn on_list_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle);
+        self.suppress_click = false;
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let content_y = ev.position.y - handle.bounds().origin.y - handle.offset().y;
+        let base = if ev.modifiers.control { self.sel.indices().collect() } else { Vec::new() };
+        self.drag = Some(Drag {
+            start_win: ev.position,
+            start_content_y: content_y,
+            cur_win: ev.position,
+            base,
+            active: false,
+        });
+        cx.notify();
+    }
+
+    /// Dragging in the list selects every row between the press point and the pointer.
+    /// (Phase 5 will make drags that start on a row move files instead; blank space keeps this.)
+    fn on_list_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let cur_row = self.row_at(ev.position.y);
+        let Some(drag) = self.drag.as_mut() else { return };
+        drag.cur_win = ev.position;
+        if !drag.active {
+            let moved = (ev.position.x - drag.start_win.x).abs().max((ev.position.y - drag.start_win.y).abs());
+            if moved < px(4.) {
+                return;
+            }
+            drag.active = true;
+        }
+        self.suppress_click = true;
+        let (start_content, base) = (drag.start_content_y, drag.base.clone());
+        let (a, b) = ((start_content / px(ROW_HEIGHT)).floor() as isize, cur_row);
+        let len = self.entries.len() as isize;
+        let (lo, hi) = (a.min(b).max(0), a.max(b).min(len - 1));
+        let mut rows: Vec<usize> = if lo <= hi { (lo as usize..=hi as usize).collect() } else { Vec::new() };
+        rows.extend(base);
+        let focus = b.clamp(0, (len - 1).max(0)) as usize;
+        self.sel.restore(rows, focus, self.entries.len());
+        cx.notify();
+    }
+
+    fn on_list_mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else { return };
+        if !drag.active && !ev.modifiers.control && !ev.modifiers.shift {
+            // a plain click on empty space below the last row clears the selection
+            if self.row_at(ev.position.y) >= self.entries.len() as isize {
+                self.sel.clear();
+            }
+        }
         cx.notify();
     }
 
@@ -734,16 +837,18 @@ impl Explorer {
         let text = text.replace(['\r', '\n'], " ");
         self.edit_prompt(cx, |p| p.insert(&text));
     }
-    fn on_prompt_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Typed characters go to the open prompt, or (Explorer profile) to type-ahead search.
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         if k.modifiers.control || k.modifiers.platform || k.modifiers.alt {
             return;
         }
-        if self.prompt.as_ref().is_none_or(|p| p.kind.is_confirm()) {
-            return;
-        }
-        if let Some(ch) = k.key_char.clone().filter(|c| !c.chars().any(char::is_control)) {
-            self.edit_prompt(cx, |p| p.insert(&ch));
+        let Some(ch) = k.key_char.clone().filter(|c| !c.chars().any(char::is_control)) else { return };
+        match &self.prompt {
+            Some(p) if p.kind.is_confirm() => {}
+            Some(_) => self.edit_prompt(cx, |p| p.insert(&ch)),
+            None if self.picker.is_none() && *cx.global::<Profile>() == Profile::Explorer => self.type_ahead(&ch, cx),
+            None => {}
         }
     }
 
@@ -953,7 +1058,7 @@ impl Render for Explorer {
                             .gap_2()
                             .border_1()
                             .border_color(if is_focus && !is_sel { rgb(0x6c6c6c) } else { rgb(0x1e1e1e) })
-                            .hover(|d| d.bg(rgb(0x2a2d2e)))
+                            .when(!is_sel, |d| d.hover(|d| d.bg(rgb(0x2a2d2e))))
                             .when(is_sel, |d| d.bg(if focused { rgb(0x264f78) } else { rgb(0x37373d) }))
                             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.on_row_click(ix, ev, cx)))
                             .text_color(if e.is_dir { rgb(0x9cdcfe) } else { rgb(0xd4d4d4) })
@@ -996,8 +1101,38 @@ impl Render for Explorer {
             }),
         )
         .track_scroll(self.scroll.clone())
-        .w_full()
-        .flex_1();
+        .size_full();
+        // Rubber-band rectangle (window coordinates -> relative to the list area).
+        let band = self.drag.as_ref().filter(|d| d.active).map(|d| {
+            let origin = self.scroll.0.borrow().base_handle.bounds().origin;
+            let (x0, x1) = (d.start_win.x.min(d.cur_win.x), d.start_win.x.max(d.cur_win.x));
+            let (y0, y1) = (d.start_win.y.min(d.cur_win.y), d.start_win.y.max(d.cur_win.y));
+            (x0 - origin.x, y0 - origin.y, x1 - x0, y1 - y0)
+        });
+        let list_area = div()
+            .id("list-area")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_list_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_list_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
+            .child(list)
+            .when_some(band, |d, (x, y, w, h)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(x)
+                        .top(y)
+                        .w(w)
+                        .h(h)
+                        .bg(rgba(0x3794ff33))
+                        .border_1()
+                        .border_color(rgba(0x3794ffcc)),
+                )
+            });
 
         let progress = self.job.as_ref().map(|j| (j.kind, j.snapshot()));
         let sel_bytes: u64 = self.sel.indices().filter_map(|i| self.entries.get(i)).filter_map(|e| e.size).sum();
@@ -1071,7 +1206,7 @@ impl Render for Explorer {
             .on_action(cx.listener(Self::on_prompt_home))
             .on_action(cx.listener(Self::on_prompt_end))
             .on_action(cx.listener(Self::on_prompt_paste))
-            .on_key_down(cx.listener(Self::on_prompt_key))
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.focus_handle)))
             .size_full()
             .flex()
@@ -1113,7 +1248,7 @@ impl Render for Explorer {
                         None => self.dir.display().to_string(),
                     })),
             )
-            .when(self.picker.is_none(), |d| d.child(header).child(list))
+            .when(self.picker.is_none(), |d| d.child(header).child(list_area))
             .when_some(self.picker.as_ref(), |d, p| {
                 d.child(
                     div()
