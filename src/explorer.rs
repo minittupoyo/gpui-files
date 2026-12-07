@@ -682,6 +682,7 @@ impl Explorer {
         }
         if job.kind == JobKind::Move && p.errors.is_empty() && !p.cancelled {
             cx.set_global(FileClipboard::default());
+            crate::sysclip::clear();
         }
         let verb = match job.kind {
             JobKind::Copy => "copied",
@@ -733,6 +734,7 @@ impl Explorer {
         }
         self.notice = Some(format!("{} {} item(s)", if cut { "cut" } else { "copied" }, paths.len()).into());
         self.error = None;
+        crate::sysclip::write(&paths, cut);
         cx.set_global(FileClipboard { paths, cut });
         cx.notify();
     }
@@ -743,6 +745,11 @@ impl Explorer {
         self.set_clipboard(true, cx);
     }
     fn on_paste(&mut self, _: &PasteEntry, _: &mut Window, cx: &mut Context<Self>) {
+        // Files copied in Explorer (or any app) win over our own clipboard when present.
+        if let Some((paths, cut)) = crate::sysclip::read() {
+            self.start_transfer(paths, cut, cx);
+            return;
+        }
         let Some(clip) = cx.try_global::<FileClipboard>().cloned() else { return };
         self.start_transfer(clip.paths, clip.cut, cx);
     }
