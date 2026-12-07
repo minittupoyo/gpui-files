@@ -1,0 +1,11 @@
+[package]
+name = "gpui-files"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = "0.2.2"
+open = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+trash = "5.4.0"
+notify = "9.0.0"
