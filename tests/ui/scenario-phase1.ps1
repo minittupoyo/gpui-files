@@ -59,6 +59,16 @@ try {
   Assert-DirFiles 'mydir' @('apple.txt','beta.md','gamma.txt')
   Send-Keys '%{LEFT}' 600
 
+  # ---- rubber band that starts on the blank part of a row (right of the name) ------------------
+  Mouse-Drag 600 164 600 248                  # alpha .. gamma rows, pressed at x=600 (no name there)
+  Save-Shot 'p1-2b-band-from-row-blank' | Out-Null
+  Send-Keys '{DELETE}' 1200                   # trash the 4 selected files, proving what was selected
+  Wait-Until { -not (Test-Path -LiteralPath (Join-Path $script:Fixture 'gamma.txt')) } 'band from row blank selected gamma'
+  Assert-FixtureFiles @('mydir')
+  Send-Keys '^z' 1500
+  Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'gamma.txt') } 'undo trash'
+  Assert-FixtureFiles $all
+
   # ---- blank click clears the selection --------------------------------------------------
   Mouse-Click 400 164                         # select alpha in the left pane
   Mouse-Click 400 450                         # click blank space

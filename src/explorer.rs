@@ -107,6 +107,8 @@ pub struct Explorer {
     col_drag: Option<(Col, Pixels, f32)>,
     /// Left button held in the list (rubber band or file drag): drives edge auto-scroll.
     pressing: bool,
+    /// The press landed on a row's icon/name (a file drag), not on blank space.
+    name_press: bool,
     auto: Option<Task<()>>,
     sort_key: SortKey,
     sort_asc: bool,
@@ -153,6 +155,7 @@ impl Explorer {
             compact: false,
             col_drag: None,
             pressing: false,
+            name_press: false,
             auto: None,
             sort_key: SortKey::Name,
             sort_asc: true,
@@ -560,8 +563,9 @@ impl Explorer {
         self.suppress_click = false;
         self.pressing = true;
         self.ensure_autoscroll(window, cx);
-        // A press on a row may become a file drag; only blank space starts a rubber band.
-        if (self.row_at(ev.position.y)) < self.entries.len() as isize {
+        // A press on a row's icon/name may become a file drag; blank space (including the empty
+        // part of a row) starts a rubber band.
+        if std::mem::take(&mut self.name_press) {
             return;
         }
         let handle = self.scroll.0.borrow().base_handle.clone();
@@ -1466,7 +1470,6 @@ impl Render for Explorer {
                         let drag_label = if drag_paths.len() == 1 { e.name.to_string() } else { format!("{} items", drag_paths.len()) };
                         div()
                             .id(ix)
-                            .on_drag(DragFiles { paths: drag_paths }, move |_, _, _, cx| cx.new(|_| DragLabel(drag_label.clone())))
                             .when(e.is_dir, |d| {
                                 let (p1, p2) = (row_path.clone(), row_path.clone());
                                 d.drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(theme().accent_bg)))
@@ -1491,26 +1494,45 @@ impl Render for Explorer {
                             .when(is_sel, |d| d.bg(if focused { rgb(theme().sel) } else { rgb(theme().sel_idle) }))
                             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.on_row_click(ix, ev, cx)))
                             .text_color(if e.is_dir { rgb(theme().dir) } else { rgb(theme().text) })
+                            // Name column: only the icon + name can be dragged; the blank space to
+                            // their right starts a rubber band, as in Explorer.
                             .child(
-                                div()
-                                    .w(px(ICON_W))
-                                    .flex_none()
-                                    .font_family(model::ICON_FONT)
-                                    .text_size(px(17.))
-                                    .text_color(rgb(match model::icon_for(e).1 {
-                                        0xd4d4d4 => theme().text,
-                                        c => c,
-                                    }))
-                                    .child(model::icon_for(e).0),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(e.name.clone()),
+                                div().flex_1().min_w_0().flex().items_center().child(
+                                    div()
+                                        .id(("name", ix))
+                                        .max_w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .overflow_hidden()
+                                        .on_drag(DragFiles { paths: drag_paths }, move |_, _, _, cx| {
+                                            cx.new(|_| DragLabel(drag_label.clone()))
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, _| this.name_press = true),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px(ICON_W))
+                                                .flex_none()
+                                                .font_family(model::ICON_FONT)
+                                                .text_size(px(17.))
+                                                .text_color(rgb(match model::icon_for(e).1 {
+                                                    0xd4d4d4 => theme().text,
+                                                    c => c,
+                                                }))
+                                                .child(model::icon_for(e).0),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(e.name.clone()),
+                                        ),
+                                ),
                             )
                             .when(!this.compact, |d| {
                                 d.child(
