@@ -130,12 +130,79 @@ pub struct Prompt {
     pub cursor: usize,
     /// The path being renamed (for `Rename`).
     pub target: Option<PathBuf>,
+    /// Text being composed by an IME (byte range into `text`).
+    pub marked: Option<std::ops::Range<usize>>,
 }
 
 impl Prompt {
     pub fn new(kind: PromptKind, text: String) -> Self {
         let cursor = text.len();
-        Self { kind, text, cursor, target: None }
+        Self { kind, text, cursor, target: None, marked: None }
+    }
+    /// UTF-16 offset (what the OS input method uses) of a byte offset.
+    pub fn utf16_of(&self, byte: usize) -> usize {
+        self.text[..byte.min(self.text.len())].encode_utf16().count()
+    }
+    /// Byte offset of a UTF-16 offset, clamped to the text.
+    pub fn byte_of(&self, utf16: usize) -> usize {
+        let mut n = 0;
+        for (i, c) in self.text.char_indices() {
+            if n >= utf16 {
+                return i;
+            }
+            n += c.len_utf16();
+        }
+        self.text.len()
+    }
+    fn range_from16(&self, r: Option<std::ops::Range<usize>>) -> std::ops::Range<usize> {
+        match r {
+            Some(r) => self.byte_of(r.start)..self.byte_of(r.end),
+            None => self.marked.clone().unwrap_or(self.cursor..self.cursor),
+        }
+    }
+    /// IME commit: replace `range` (UTF-16; default = composition or cursor) with `new`.
+    pub fn ime_replace(&mut self, range: Option<std::ops::Range<usize>>, new: &str) {
+        let r = self.range_from16(range);
+        self.text.replace_range(r.clone(), new);
+        self.cursor = r.start + new.len();
+        self.marked = None;
+    }
+    /// IME composition: replace `range` with `new` and keep it marked; `sel` is the caret inside `new` (UTF-16).
+    pub fn ime_mark(&mut self, range: Option<std::ops::Range<usize>>, new: &str, sel: Option<std::ops::Range<usize>>) {
+        let r = self.range_from16(range);
+        self.text.replace_range(r.clone(), new);
+        let end = r.start + new.len();
+        self.marked = (!new.is_empty()).then_some(r.start..end);
+        self.cursor = match sel {
+            Some(s) => {
+                let off: usize = new.chars().scan(0, |n, c| { let at = *n; *n += c.len_utf16(); Some((at, c.len_utf8())) })
+                    .take_while(|(at, _)| *at < s.end).map(|(_, l)| l).sum();
+                (r.start + off).min(end)
+            }
+            None => end,
+        };
+    }
+    /// Display pieces `(text, composing)` with the caret drawn as "▏".
+    pub fn segments(&self) -> Vec<(String, bool)> {
+        let mut cuts = vec![0, self.text.len()];
+        cuts.push(self.cursor);
+        if let Some(m) = &self.marked {
+            cuts.extend([m.start, m.end]);
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut out = Vec::new();
+        for w in cuts.windows(2) {
+            if w[0] == self.cursor && w[0] != 0 || w[0] == 0 && self.cursor == 0 {
+                out.push(("▏".to_string(), false));
+            }
+            let composing = self.marked.as_ref().is_some_and(|m| w[0] >= m.start && w[1] <= m.end);
+            out.push((self.text[w[0]..w[1]].to_string(), composing));
+        }
+        if self.cursor == self.text.len() && self.cursor != 0 || self.text.is_empty() {
+            out.push(("▏".to_string(), false));
+        }
+        out
     }
     pub fn insert(&mut self, s: &str) {
         self.text.insert_str(self.cursor, s);
@@ -297,5 +364,61 @@ mod type_tests {
         sort_entries(&mut v, SortKey::Type, true);
         let names: Vec<_> = v.iter().map(|e| e.name.to_string()).collect();
         assert_eq!(names, ["c.md", "b.txt", "a.zip"]);
+    }
+}
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+
+    #[test]
+    fn utf16_offsets_handle_japanese_and_astral_chars() {
+        let mut p = Prompt::new(PromptKind::Rename, "aあ😀b".to_string());
+        assert_eq!(p.utf16_of(p.text.len()), 1 + 1 + 2 + 1);
+        assert_eq!(p.byte_of(2), "aあ".len());
+        assert_eq!(p.byte_of(4), "aあ😀".len());
+        p.cursor = 0;
+        assert_eq!(p.byte_of(99), p.text.len());
+    }
+
+    #[test]
+    fn composition_then_commit() {
+        let mut p = Prompt::new(PromptKind::Rename, "ab".to_string());
+        p.cursor = 1; // a|b
+        p.ime_mark(None, "に", Some(1..1));
+        assert_eq!(p.text, "aにb");
+        assert_eq!(p.marked, Some(1..4));
+        assert_eq!(p.cursor, 4);
+        // the IME refines the same composition
+        p.ime_mark(None, "にほん", None);
+        assert_eq!(p.text, "aにほんb");
+        assert_eq!(p.marked, Some(1..10));
+        // commit the converted text over the composition
+        p.ime_replace(None, "日本");
+        assert_eq!(p.text, "a日本b");
+        assert_eq!(p.marked, None);
+        assert_eq!(p.cursor, "a日本".len());
+    }
+
+    #[test]
+    fn explicit_range_replaces_and_empty_mark_clears() {
+        let mut p = Prompt::new(PromptKind::Rename, "abc".to_string());
+        p.ime_replace(Some(1..2), "XY");
+        assert_eq!(p.text, "aXYc");
+        p.ime_mark(None, "k", None);
+        p.ime_mark(None, "", None);
+        assert_eq!(p.marked, None);
+    }
+
+    #[test]
+    fn segments_show_caret_and_composition() {
+        let mut p = Prompt::new(PromptKind::Rename, "ab".to_string());
+        p.cursor = 1;
+        p.ime_mark(None, "に", None);
+        let flat: String = p.segments().iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(flat, "aに▏b");
+        assert!(p.segments().iter().any(|(s, c)| s == "に" && *c));
+        let empty = Prompt::new(PromptKind::Rename, String::new());
+        assert_eq!(empty.segments(), vec![("▏".to_string(), false)]);
     }
 }

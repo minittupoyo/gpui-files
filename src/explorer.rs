@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Action, App, ClickEvent, Context, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    Action, App, Bounds, ClickEvent, ElementInputHandler, EntityInputHandler, UTF16Selection, canvas, Context, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, NavigationDirection, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
     Task, UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
@@ -1019,9 +1019,19 @@ impl Explorer {
         let Some(ch) = k.key_char.clone().filter(|c| !c.chars().any(char::is_control)) else { return };
         match &self.prompt {
             Some(p) if p.kind.is_confirm() => {}
-            Some(_) => self.edit_prompt(cx, |p| p.insert(&ch)),
+            Some(_) => {} // text prompts receive characters through the IME input handler
             None if self.picker.is_none() && *cx.global::<Profile>() == Profile::Explorer => self.type_ahead(&ch, cx),
             None => {}
+        }
+    }
+
+    fn prompt_label(kind: PromptKind) -> &'static str {
+        match kind {
+            PromptKind::Filter => "Filter: ",
+            PromptKind::Rename => "Rename: ",
+            PromptKind::NewFolder => "New folder: ",
+            PromptKind::BulkRename => "Rename (find=>replace): ",
+            _ => "",
         }
     }
 
@@ -1457,6 +1467,29 @@ impl Render for Explorer {
                 )
             });
 
+        let ime_entity = cx.entity();
+        let ime_focus = self.focus_handle.clone();
+        let prompt_edit = self.prompt.as_ref().filter(|p| !p.kind.is_confirm()).map(|p| {
+            let mut row = div()
+                .relative()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .child(SharedString::from(Self::prompt_label(p.kind)));
+            for (text, composing) in p.segments() {
+                row = row.child(div().when(composing, |d| d.underline()).child(SharedString::from(text)));
+            }
+            row.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        window.handle_input(&ime_focus, ElementInputHandler::new(bounds, ime_entity.clone()), cx)
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+        });
         let menu_el = self.menu.as_ref().map(|m| {
             let mut col = div()
                 .id("context-menu")
@@ -1597,7 +1630,8 @@ impl Render for Explorer {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(SharedString::from(match &self.prompt {
+                    .when_some(prompt_edit, |d, el| d.child(el))
+                    .when(self.prompt.as_ref().is_none_or(|p| p.kind.is_confirm()), |d| d.child(SharedString::from(match &self.prompt {
                         Some(p) if p.kind == PromptKind::Delete => {
                             format!("Move \"{}\" to the recycle bin?  y / n", p.text)
                         }
@@ -1622,7 +1656,7 @@ impl Render for Explorer {
                             format!("{}   [filter: {}]", self.dir.display(), self.filter)
                         }
                         None => self.dir.display().to_string(),
-                    })),))
+                    })))))
             .when(self.picker.is_none(), |d| d.child(header).child(list_area))
             .when_some(menu_el, |d, m| d.child(m))
             .when_some(self.picker.as_ref(), |d, p| {
@@ -1702,5 +1736,83 @@ impl Render for Explorer {
                     .text_color(rgb(0xffffff))
                     .child(SharedString::from(status)),
             )
+    }
+}
+
+/// Text input for the open prompt (rename, path, filter ...) so IMEs can compose Japanese text.
+impl EntityInputHandler for Explorer {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let p = self.prompt.as_ref()?;
+        let (a, b) = (p.byte_of(range.start), p.byte_of(range.end));
+        *adjusted = Some(p.utf16_of(a)..p.utf16_of(b));
+        Some(p.text[a..b].to_string())
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let p = self.prompt.as_ref()?;
+        let at = p.utf16_of(p.cursor);
+        Some(UTF16Selection { range: at..at, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+        let p = self.prompt.as_ref()?;
+        p.marked.as_ref().map(|m| p.utf16_of(m.start)..p.utf16_of(m.end))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.prompt.as_mut() {
+            p.marked = None;
+            cx.notify();
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Control characters (Enter, Tab ...) are actions, never text.
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.edit_prompt(cx, |p| p.ime_replace(range, &clean));
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        sel: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_prompt(cx, |p| p.ime_mark(range, new_text, sel));
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        // Rough caret position (the prompt line uses a proportional font): enough to place the
+        // IME candidate window next to the text being typed.
+        let p = self.prompt.as_ref()?;
+        let label = Self::prompt_label(p.kind).chars().count() as f32 * 8.0;
+        let upto = p.byte_of(range.start);
+        let width: f32 = p.text[..upto].chars().map(|c| if c.is_ascii() { 8.0 } else { 15.0 }).sum();
+        let origin = element_bounds.origin + gpui::point(px(label + width), px(0.));
+        Some(Bounds::new(origin, gpui::size(px(2.), element_bounds.size.height)))
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
     }
 }
