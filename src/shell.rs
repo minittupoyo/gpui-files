@@ -9,7 +9,7 @@ use gpui::{
 use crate::actions::*;
 use crate::config::{Bookmarks, list_drives, read_paths, save_bookmarks, start_dir_arg, write_paths};
 use crate::tree::NavTree;
-use crate::explorer::Explorer;
+use crate::explorer::{DragFiles, Explorer};
 use crate::guard;
 use crate::keymap::Profile;
 
@@ -137,6 +137,15 @@ impl Shell {
                     .pr_2()
                     .whitespace_nowrap()
                     .overflow_hidden()
+                    .drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(0x094771)))
+                    .on_drop(cx.listener({
+                        let dest = row.path.clone();
+                        move |this, f: &DragFiles, window, cx| {
+                            let pane = this.panes[active].clone();
+                            let copy = window.modifiers().control;
+                            pane.update(cx, |p, cx| p.drop_files(&f.paths, dest.clone(), copy, cx));
+                        }
+                    }))
                     .when(is_current, |d| d.bg(rgb(0x37373d)).text_color(rgb(0xffffff)))
                     .when(!is_current, |d| d.hover(|d| d.bg(rgb(0x2a2d2e))))
                     .child(

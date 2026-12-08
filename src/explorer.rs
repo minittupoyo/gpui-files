@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Action, App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    Action, App, ClickEvent, Context, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, NavigationDirection, MouseUpEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
     Task, UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
@@ -35,6 +35,28 @@ enum Col {
     Size,
     Type,
     Date,
+}
+
+/// Files being dragged out of a list row (dropped on folders, panes or tree nodes).
+pub struct DragFiles {
+    pub paths: Vec<PathBuf>,
+}
+
+/// What follows the pointer during a drag.
+struct DragLabel(String);
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x094771))
+            .border_1()
+            .border_color(rgb(0x3794ff))
+            .text_color(rgb(0xffffff))
+            .text_sm()
+            .child(SharedString::from(self.0.clone()))
+    }
 }
 
 /// One entry of the right-click menu.
@@ -72,7 +94,7 @@ pub struct Explorer {
     pub sel: Selection,
     show_hidden: bool,
     /// Transfer waiting for the user's answer to a name conflict.
-    pending: Option<(Vec<PathBuf>, bool)>,
+    pending: Option<(Vec<PathBuf>, bool, PathBuf)>,
     menu: Option<Menu>,
     /// Column widths: size, type, date.
     col_w: [f32; 3],
@@ -500,9 +522,24 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Files dropped on `dest`: move them (Ctrl = copy), ignoring no-ops and drops into themselves.
+    pub fn drop_files(&mut self, paths: &[PathBuf], dest: PathBuf, copy: bool, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| p.parent() != Some(dest.as_path()) || copy)
+            .filter(|p| !dest.starts_with(p))
+            .cloned()
+            .collect();
+        self.start_transfer_into(paths, dest, !copy, cx);
+    }
+
     fn on_list_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         self.suppress_click = false;
+        // A press on a row may become a file drag; only blank space starts a rubber band.
+        if (self.row_at(ev.position.y)) < self.entries.len() as isize {
+            return;
+        }
         let handle = self.scroll.0.borrow().base_handle.clone();
         let content_y = ev.position.y - handle.bounds().origin.y - handle.offset().y;
         let base = if ev.modifiers.control { self.sel.indices().collect() } else { Vec::new() };
@@ -516,8 +553,7 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Dragging in the list selects every row between the press point and the pointer.
-    /// (Phase 5 will make drags that start on a row move files instead; blank space keeps this.)
+    /// Dragging from blank space selects every row between the press point and the pointer.
     fn on_list_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
@@ -640,26 +676,31 @@ impl Explorer {
 
     /// Copy or move `paths` into this folder (used by Ctrl+V and F7/F8).
     pub fn start_transfer(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &mut Context<Self>) {
+        self.start_transfer_into(paths, self.dir.clone(), cut, cx);
+    }
+
+    /// Copy or move `paths` into `dest` (this folder, or a sub-folder / tree node dropped on).
+    pub fn start_transfer_into(&mut self, paths: Vec<PathBuf>, dest: PathBuf, cut: bool, cx: &mut Context<Self>) {
         if paths.is_empty() || self.busy(cx) {
             return;
         }
-        let clashes = ops::conflicts(&paths, &self.dir, cut);
+        let clashes = ops::conflicts(&paths, &dest, cut);
         if clashes.is_empty() {
-            self.start_job(ops::spawn_transfer(paths, self.dir.clone(), cut, ops::Conflict::KeepBoth), cx);
+            self.start_job(ops::spawn_transfer(paths, dest, cut, ops::Conflict::KeepBoth), cx);
             return;
         }
         let label = match clashes.as_slice() {
             [one] => format!("\"{}\"", one.file_name().unwrap_or_default().to_string_lossy()),
             many => format!("{} items", many.len()),
         };
-        self.pending = Some((paths, cut));
+        self.pending = Some((paths, cut, dest));
         self.open_prompt(PromptKind::Conflict, label, cx);
     }
 
     fn resolve_conflict(&mut self, policy: ops::Conflict, cx: &mut Context<Self>) {
         self.prompt = None;
-        if let Some((paths, cut)) = self.pending.take() {
-            self.start_job(ops::spawn_transfer(paths, self.dir.clone(), cut, policy), cx);
+        if let Some((paths, cut, dest)) = self.pending.take() {
+            self.start_job(ops::spawn_transfer(paths, dest, cut, policy), cx);
         }
         cx.notify();
     }
@@ -1284,6 +1325,7 @@ impl Render for Explorer {
             );
         }
         bar = bar.child(trail);
+        let all_selected = self.targets();
         let list = uniform_list(
             "entries",
             self.entries.len(),
@@ -1293,8 +1335,23 @@ impl Render for Explorer {
                         let e = &this.entries[ix];
                         let is_sel = this.sel.contains(ix);
                         let is_focus = focused && ix == this.sel.focus();
+                        let row_path = this.dir.join(e.name.as_ref());
+                        let drag_paths = if is_sel { all_selected.clone() } else { vec![row_path.clone()] };
+                        let drag_label = if drag_paths.len() == 1 { e.name.to_string() } else { format!("{} items", drag_paths.len()) };
                         div()
                             .id(ix)
+                            .on_drag(DragFiles { paths: drag_paths }, move |_, _, _, cx| cx.new(|_| DragLabel(drag_label.clone())))
+                            .when(e.is_dir, |d| {
+                                let (p1, p2) = (row_path.clone(), row_path.clone());
+                                d.drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(0x094771)))
+                                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(0x094771)))
+                                    .on_drop(cx.listener(move |this, f: &DragFiles, window, cx| {
+                                        this.drop_files(&f.paths, p1.clone(), window.modifiers().control, cx)
+                                    }))
+                                    .on_drop(cx.listener(move |this, f: &ExternalPaths, _, cx| {
+                                        this.start_transfer_into(f.paths().to_vec(), p2.clone(), false, cx)
+                                    }))
+                            })
                             .w_full()
                             .h(px(ROW_HEIGHT))
                             .px_3()
@@ -1379,6 +1436,12 @@ impl Render for Explorer {
             .on_mouse_move(cx.listener(Self::on_list_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_list_mouse_up))
+            .on_drop(cx.listener(|this, f: &DragFiles, window, cx| {
+                this.drop_files(&f.paths, this.dir.clone(), window.modifiers().control, cx)
+            }))
+            .on_drop(cx.listener(|this, f: &ExternalPaths, _, cx| {
+                this.start_transfer_into(f.paths().to_vec(), this.dir.clone(), false, cx)
+            }))
             .child(list)
             .when_some(band, |d, (x, y, w, h)| {
                 d.child(
