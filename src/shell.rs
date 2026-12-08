@@ -278,6 +278,7 @@ impl Render for Shell {
             .flex_col()
             .bg(rgb(theme().bg))
             .text_color(rgb(theme().text))
+            .font_family(crate::model::TEXT_FONT)
             .on_action(cx.listener(Self::on_toggle_tree))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_new_tab))

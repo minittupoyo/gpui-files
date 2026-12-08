@@ -1,0 +1,5 @@
+HackGen35 Console NF (HackGen35ConsoleNF-Regular.ttf), v2.10.0
+https://github.com/yuru7/HackGen
+Released under the SIL Open Font License 1.1 (https://openfontlicense.org).
+Derived from Hack, IBM Plex Sans JP and Nerd Fonts; see the upstream repository for the full
+copyright notices and licenses.

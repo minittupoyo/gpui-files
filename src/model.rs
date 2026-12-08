@@ -325,6 +325,9 @@ pub fn type_label(e: &Entry) -> String {
 /// Family name of the bundled Nerd Fonts symbols font (see `assets/fonts`).
 pub const ICON_FONT: &str = "Symbols Nerd Font Mono";
 
+/// Text face used across the UI (bundled, supports Japanese).
+pub const TEXT_FONT: &str = "HackGen35 Console NF";
+
 /// Nerd Font glyph and colour for an entry, chosen by extension.
 pub fn icon_for(e: &Entry) -> (&'static str, u32) {
     if e.is_dir {

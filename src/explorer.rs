@@ -27,9 +27,9 @@ use crate::typeahead::TypeAhead;
 const ROW_HEIGHT: f32 = 28.0;
 const SEARCH_LIMIT: usize = 2000;
 const ICON_W: f32 = 22.0;
-const SIZE_W: f32 = 62.0;
-const TYPE_W: f32 = 84.0;
-const DATE_W: f32 = 122.0;
+const SIZE_W: f32 = 76.0;
+const TYPE_W: f32 = 112.0;
+const DATE_W: f32 = 158.0;
 
 /// Resizable detail columns (their handles sit on the left edge of the column).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1689,13 +1689,13 @@ impl Render for Explorer {
         let sel_bytes: u64 = self.sel.indices().filter_map(|i| self.entries.get(i)).filter_map(|e| e.size).sum();
         let mut status = format!("{} items", self.entries.len());
         if !self.sel.is_empty() {
-            status.push_str(&format!("  |  {} selected", self.sel.len()));
+            status.push_str(&format!("  ·  {} selected", self.sel.len()));
             if sel_bytes > 0 {
                 status.push_str(&format!("  {}", format_size(sel_bytes)));
             }
         }
         if self.show_hidden {
-            status.push_str("  |  hidden shown");
+            status.push_str("  ·  hidden shown");
         }
 
         div()
