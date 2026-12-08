@@ -83,11 +83,9 @@ powershell -ExecutionPolicy Bypass -File tests\ui\scenario-phase0.ps1
 - ネイティブのコンテキストメニュー（シェル拡張）、シェルのアイコン、他アプリへのドラッグアウトには未対応です
 - Windows 専用です（クリップボードとごみ箱の処理が Windows API に依存）
 
-## ライセンスとフォント
+## ライセンス
 
-同梱フォントは `assets/fonts/` にあります。
+本体は MIT ライセンスです(`LICENSE`)。同梱フォントは `assets/fonts/` にあり、それぞれ別のライセンスです。
 
-- Symbols Nerd Font Mono（MIT。`NERD-FONTS-LICENSE.txt`）
-- HackGen35 Console NF（SIL OFL 1.1。`HACKGEN-NOTICE.txt`）
-
-プロジェクト自体のライセンスは未設定です。
+- Symbols Nerd Font Mono: MIT(`NERD-FONTS-LICENSE.txt`)
+- HackGen35 Console NF: SIL OFL 1.1(`HACKGEN-NOTICE.txt`)
