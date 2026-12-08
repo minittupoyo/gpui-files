@@ -3,6 +3,10 @@
 Rust と [GPUI](https://www.gpui.rs/) 0.2.2 で作った、Windows 向けのファイルエクスプローラーです。
 標準のエクスプローラーに近い操作感を目指しています。UI は日本語です。
 
+![ダークテーマ](docs/screenshot-dark.png)
+
+![ライトテーマ](docs/screenshot-light.png)
+
 ## 特徴
 
 - 1タブ1ペイン。タブ（`Ctrl+T`）、フォルダーツリー（`Ctrl+Shift+E`）、ブックマーク、ドライブ一覧
