@@ -210,6 +210,14 @@ impl Shell {
                                 cx.stop_propagation();
                             })),
                     )
+                    .child(
+                        div()
+                            .w(px(20.))
+                            .flex_none()
+                            .font_family(crate::model::ICON_FONT)
+                            .text_color(rgb(0xe8b64a))
+                            .child(if row.expanded { "\u{f07c}" } else { "\u{f07b}" }),
+                    )
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(SharedString::from(row.label)))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if ev.standard_click() {

@@ -41,6 +41,10 @@ fn main() {
         cx.set_global(Bookmarks(bookmarks));
         cx.set_global(UndoStack::default());
         cx.set_global(FileClipboard::default());
+        // Bundled Nerd Fonts symbols (MIT), used for file icons.
+        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
+            include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf").as_slice(),
+        )]);
         crate::config::load_theme();
         let profile = load_profile();
         cx.set_global(profile);

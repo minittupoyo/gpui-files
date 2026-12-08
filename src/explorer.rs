@@ -1420,6 +1420,8 @@ impl Render for Explorer {
                                 div()
                                     .w(px(ICON_W))
                                     .flex_none()
+                                    .font_family(model::ICON_FONT)
+                                    .text_size(px(17.))
                                     .text_color(rgb(match model::icon_for(e).1 {
                                         0xd4d4d4 => theme().text,
                                         c => c,

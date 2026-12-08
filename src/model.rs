@@ -322,19 +322,37 @@ pub fn type_label(e: &Entry) -> String {
     }
 }
 
-/// Icon glyph and colour for an entry, chosen by extension category.
+/// Family name of the bundled Nerd Fonts symbols font (see `assets/fonts`).
+pub const ICON_FONT: &str = "Symbols Nerd Font Mono";
+
+/// Nerd Font glyph and colour for an entry, chosen by extension.
 pub fn icon_for(e: &Entry) -> (&'static str, u32) {
     if e.is_dir {
-        return ("\u{1F4C1}", 0xe8b64a);
+        return ("\u{f07b}", 0xe8b64a); // nf-fa-folder
     }
     match extension(&e.name).as_deref() {
-        Some("png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico") => ("\u{1F5BC}", 0x4ec9b0),
-        Some("mp3" | "wav" | "flac" | "ogg" | "m4a") => ("\u{1F3B5}", 0xc586c0),
-        Some("mp4" | "mkv" | "avi" | "mov" | "webm") => ("\u{1F3AC}", 0xc586c0),
-        Some("zip" | "7z" | "rar" | "tar" | "gz") => ("\u{1F4E6}", 0xdcdcaa),
-        Some("exe" | "msi" | "bat" | "cmd" | "ps1") => ("\u{2699}", 0x9cdcfe),
-        Some("rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "go" | "java" | "toml" | "json" | "yml" | "yaml") => ("\u{1F4DD}", 0x9cdcfe),
-        _ => ("\u{1F4C4}", 0xd4d4d4),
+        Some("png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico") => ("\u{f1c5}", 0x4ec9b0),
+        Some("svg") => ("\u{f1c5}", 0xffb13b),
+        Some("mp3" | "wav" | "flac" | "ogg" | "m4a") => ("\u{f1c7}", 0xc586c0),
+        Some("mp4" | "mkv" | "avi" | "mov" | "webm") => ("\u{f1c8}", 0xc586c0),
+        Some("zip" | "7z" | "rar" | "tar" | "gz") => ("\u{f1c6}", 0xdcdcaa),
+        Some("pdf") => ("\u{f1c1}", 0xf14c4c),
+        Some("doc" | "docx") => ("\u{f1c2}", 0x2b7cd3),
+        Some("xls" | "xlsx" | "csv") => ("\u{f1c3}", 0x21a366),
+        Some("ppt" | "pptx") => ("\u{f1c4}", 0xd35230),
+        Some("exe" | "msi") => ("\u{f013}", 0x9cdcfe),
+        Some("bat" | "cmd" | "ps1" | "sh") => ("\u{f120}", 0x89d185),
+        Some("rs") => ("\u{e7a8}", 0xdea584),
+        Some("py") => ("\u{e73c}", 0x4b8bbe),
+        Some("js") => ("\u{e74e}", 0xf0db4f),
+        Some("ts") => ("\u{e628}", 0x3178c6),
+        Some("html" | "htm") => ("\u{e736}", 0xe44d26),
+        Some("css") => ("\u{e749}", 0x42a5f5),
+        Some("json" | "toml" | "yml" | "yaml" | "ini") => ("\u{e60b}", 0xcbcb41),
+        Some("md" | "markdown") => ("\u{e73e}", 0x9cdcfe),
+        Some("c" | "cpp" | "h" | "hpp" | "go" | "java" | "cs" | "lua" | "rb") => ("\u{f1c9}", 0x9cdcfe),
+        Some("txt" | "log") => ("\u{f0f6}", 0xd4d4d4),
+        _ => ("\u{f016}", 0xd4d4d4),
     }
 }
 
