@@ -28,7 +28,7 @@ const ROW_HEIGHT: f32 = 28.0;
 const SEARCH_LIMIT: usize = 2000;
 const ICON_W: f32 = 22.0;
 const SIZE_W: f32 = 76.0;
-const TYPE_W: f32 = 112.0;
+const TYPE_W: f32 = 168.0;
 const DATE_W: f32 = 158.0;
 
 /// Resizable detail columns (their handles sit on the left edge of the column).
@@ -252,9 +252,9 @@ impl Explorer {
             self.search = None;
             let n = hits.len();
             if n == 0 {
-                self.notice = Some("search: no matches".into());
+                self.notice = Some("検索: 一致なし".into());
             } else {
-                self.notice = Some(format!("search: {n} match(es){}", if n >= SEARCH_LIMIT { " (limit reached)" } else { "" }).into());
+                self.notice = Some(format!("検索: {n} 件一致{}", if n >= SEARCH_LIMIT { "（上限に達しました）" } else { "" }).into());
                 self.picker = Some(Picker { title: "search results", items: hits, selected: 0, is_bookmarks: false });
             }
             cx.notify();
@@ -529,18 +529,18 @@ impl Explorer {
         }
         let items = if on_row {
             vec![
-                item("Open", "Enter", Box::new(OpenSelected)),
-                item("Cut", "Ctrl+X", Box::new(CutEntry)),
-                item("Copy", "Ctrl+C", Box::new(CopyEntry)),
-                item("Paste", "Ctrl+V", Box::new(PasteEntry)),
-                item("Rename", "F2", Box::new(StartRename)),
-                item("Delete", "Del", Box::new(DeleteToTrash)),
+                item("開く", "Enter", Box::new(OpenSelected)),
+                item("切り取り", "Ctrl+X", Box::new(CutEntry)),
+                item("コピー", "Ctrl+C", Box::new(CopyEntry)),
+                item("貼り付け", "Ctrl+V", Box::new(PasteEntry)),
+                item("名前の変更", "F2", Box::new(StartRename)),
+                item("削除", "Del", Box::new(DeleteToTrash)),
             ]
         } else {
             vec![
-                item("New folder", "Ctrl+Shift+N", Box::new(StartNewFolder)),
-                item("Paste", "Ctrl+V", Box::new(PasteEntry)),
-                item("Refresh", "F5", Box::new(Refresh)),
+                item("新しいフォルダー", "Ctrl+Shift+N", Box::new(StartNewFolder)),
+                item("貼り付け", "Ctrl+V", Box::new(PasteEntry)),
+                item("最新の情報に更新", "F5", Box::new(Refresh)),
             ]
         };
         self.menu = Some(Menu { pos: ev.position, items });
@@ -785,7 +785,7 @@ impl Explorer {
         }
         let label = match clashes.as_slice() {
             [one] => format!("\"{}\"", one.file_name().unwrap_or_default().to_string_lossy()),
-            many => format!("{} items", many.len()),
+            many => format!("{} 個の項目", many.len()),
         };
         self.pending = Some((paths, cut, dest));
         self.open_prompt(PromptKind::Conflict, label, cx);
@@ -820,16 +820,16 @@ impl Explorer {
             crate::sysclip::clear();
         }
         let verb = match job.kind {
-            JobKind::Copy => "copied",
-            JobKind::Move => "moved",
-            JobKind::Trash => "moved to the recycle bin:",
-            JobKind::Purge => "permanently deleted",
+            JobKind::Copy => "コピーしました:",
+            JobKind::Move => "移動しました:",
+            JobKind::Trash => "ごみ箱へ移動しました:",
+            JobKind::Purge => "完全に削除しました:",
         };
         self.error = (!p.errors.is_empty()).then(|| p.errors.join("; ").into());
         self.notice = Some(if p.cancelled {
-            format!("cancelled after {} item(s)", p.results.len()).into()
+            format!("中止しました（{} 個の項目を処理済み）", p.results.len()).into()
         } else {
-            format!("{verb} {} item(s)", p.results.len()).into()
+            format!("{verb} {} 個の項目", p.results.len()).into()
         });
         self.refresh(cx);
 
@@ -867,7 +867,7 @@ impl Explorer {
         if paths.is_empty() {
             return;
         }
-        self.notice = Some(format!("{} {} item(s)", if cut { "cut" } else { "copied" }, paths.len()).into());
+        self.notice = Some(format!("{} 個の項目を{}", paths.len(), if cut { "切り取りました" } else { "コピーしました" }).into());
         self.error = None;
         crate::sysclip::write(&paths, cut);
         cx.set_global(FileClipboard { paths, cut });
@@ -902,7 +902,7 @@ impl Explorer {
         match paths.as_slice() {
             [] => None,
             [one] => Some(one.file_name().unwrap_or_default().to_string_lossy().into_owned()),
-            many => Some(format!("{} items", many.len())),
+            many => Some(format!("{} 個の項目", many.len())),
         }
     }
     fn on_start_delete(&mut self, _: &StartDelete, _: &mut Window, cx: &mut Context<Self>) {
@@ -919,13 +919,13 @@ impl Explorer {
     fn on_undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         let Some(batch) = cx.global_mut::<UndoStack>().pop() else {
-            self.notice = Some("nothing to undo".into());
+            self.notice = Some("元に戻す操作はありません".into());
             cx.notify();
             return;
         };
         match ops::undo(&batch) {
-            Ok(_) => self.notice = Some(format!("undid: {}", batch.label).into()),
-            Err(errors) => self.error = Some(format!("undo failed: {}", errors.join("; ")).into()),
+            Ok(_) => self.notice = Some(format!("元に戻しました: {}", batch.label).into()),
+            Err(errors) => self.error = Some(format!("元に戻せませんでした: {}", errors.join("; ")).into()),
         }
         self.refresh(cx);
     }
@@ -938,7 +938,7 @@ impl Explorer {
 
     fn open_picker(&mut self, title: &'static str, items: Vec<PathBuf>, is_bookmarks: bool, cx: &mut Context<Self>) {
         if items.is_empty() {
-            self.notice = Some(format!("no {title}").into());
+            self.notice = Some(format!("{}はありません", Self::picker_title(title)).into());
         } else {
             self.picker = Some(Picker { title, items, selected: 0, is_bookmarks });
         }
@@ -975,7 +975,7 @@ impl Explorer {
                 self.navigate(parent.to_path_buf(), Some(&name.to_string_lossy()), cx);
             }
         } else {
-            self.error = Some(format!("{}: not available", path.display()).into());
+            self.error = Some(format!("{}: 利用できません", path.display()).into());
         }
         cx.notify();
     }
@@ -1039,7 +1039,7 @@ impl Explorer {
             *out.lock().unwrap() = Some(hits);
         });
         self.search = Some(slot);
-        self.notice = Some("searching…".into());
+        self.notice = Some("検索中…".into());
         cx.notify();
     }
     fn on_start_filter(&mut self, _: &StartFilter, _: &mut Window, cx: &mut Context<Self>) {
@@ -1141,13 +1141,22 @@ impl Explorer {
         }
     }
 
+    fn picker_title(title: &str) -> &str {
+        match title {
+            "bookmarks" => "ブックマーク",
+            "drives" => "ドライブ",
+            "search results" => "検索結果",
+            t => t,
+        }
+    }
+
     fn prompt_label(kind: PromptKind) -> &'static str {
         match kind {
-            PromptKind::Filter => "Filter: ",
-            PromptKind::Search => "Search below here: ",
-            PromptKind::Rename => "Rename: ",
-            PromptKind::NewFolder => "New folder: ",
-            PromptKind::BulkRename => "Rename (find=>replace): ",
+            PromptKind::Filter => "絞り込み: ",
+            PromptKind::Search => "ここから下を検索: ",
+            PromptKind::Rename => "名前の変更: ",
+            PromptKind::NewFolder => "新しいフォルダー: ",
+            PromptKind::BulkRename => "一括変更（検索=>置換）: ",
             _ => "",
         }
     }
@@ -1176,19 +1185,19 @@ impl Explorer {
             PromptKind::Rename => {
                 let Some(from) = prompt.target else { return };
                 if !Self::valid_name(&input) {
-                    self.error = Some(format!("invalid name: {input:?}").into());
+                    self.error = Some(format!("名前が正しくありません: {input:?}").into());
                 } else if from.file_name().is_some_and(|n| n == input.as_str()) {
                     // unchanged
                 } else {
                     let to = self.dir.join(&input);
                     let result = if to.exists() {
-                        Err(std::io::Error::other("already exists"))
+                        Err(std::io::Error::other("既に存在します"))
                     } else {
                         guard::rename(&from, &to)
                     };
                     match result {
                         Ok(()) => {
-                            self.push_undo(cx, "rename", vec![UndoOp::Rename { from, to }]);
+                            self.push_undo(cx, "名前の変更", vec![UndoOp::Rename { from, to }]);
                             self.reload_and_select(&input, cx);
                         }
                         Err(e) => self.error = Some(format!("{input}: {e}").into()),
@@ -1197,17 +1206,17 @@ impl Explorer {
             }
             PromptKind::NewFolder => {
                 if !Self::valid_name(&input) {
-                    self.error = Some(format!("invalid name: {input:?}").into());
+                    self.error = Some(format!("名前が正しくありません: {input:?}").into());
                 } else {
                     let path = self.dir.join(&input);
                     let result = if path.exists() {
-                        Err(std::io::Error::other("already exists"))
+                        Err(std::io::Error::other("既に存在します"))
                     } else {
                         guard::create_dir(&path)
                     };
                     match result {
                         Ok(()) => {
-                            self.push_undo(cx, "new folder", vec![UndoOp::Created { path }]);
+                            self.push_undo(cx, "新しいフォルダー", vec![UndoOp::Created { path }]);
                             self.reload_and_select(&input, cx);
                         }
                         Err(e) => self.error = Some(format!("{input}: {e}").into()),
@@ -1238,7 +1247,7 @@ impl Explorer {
             return;
         };
         if find.is_empty() {
-            self.error = Some("the text to find is empty".into());
+            self.error = Some("検索する文字列が空です".into());
             return;
         }
         let existing: HashSet<&str> = self.all.iter().map(|e| e.name.as_ref()).collect();
@@ -1250,17 +1259,17 @@ impl Explorer {
                 continue;
             }
             if !Self::valid_name(&new) {
-                self.error = Some(format!("invalid name: {new:?}").into());
+                self.error = Some(format!("名前が正しくありません: {new:?}").into());
                 return;
             }
             if existing.contains(new.as_str()) || plan.iter().any(|(_, n)| *n == new) {
-                self.error = Some(format!("{new}: would collide with an existing name").into());
+                self.error = Some(format!("{new}: 既存の名前と重複します").into());
                 return;
             }
             plan.push((old, new));
         }
         if plan.is_empty() {
-            self.notice = Some("nothing to rename".into());
+            self.notice = Some("名前を変更する項目がありません".into());
             return;
         }
         let mut done = Vec::new();
@@ -1276,12 +1285,12 @@ impl Explorer {
             }
         }
         let renamed = done.len();
-        self.push_undo(cx, "rename", done);
+        self.push_undo(cx, "名前の変更", done);
         let first = plan.first().map(|(_, n)| n.clone()).unwrap_or_default();
         self.reload_and_select(&first, cx);
         match error {
             Some(e) => self.error = Some(e.into()),
-            None => self.notice = Some(format!("renamed {renamed} item(s)").into()),
+            None => self.notice = Some(format!("{renamed} 個の項目の名前を変更しました").into()),
         }
     }
 }
@@ -1360,11 +1369,11 @@ impl Render for Explorer {
             .border_b_1()
             .border_color(rgb(theme().border))
             .child(div().w(px(ICON_W)).flex_none())
-            .child(div().flex_1().min_w_0().child(head("Name", SortKey::Name, cx)))
+            .child(div().flex_1().min_w_0().child(head("名前", SortKey::Name, cx)))
             .when(!self.compact, |d| {
-                d.child(col_cell(Col::Size, self.col_w[0], true, head("Size", SortKey::Size, cx), cx))
-                    .child(col_cell(Col::Type, self.col_w[1], false, head("Type", SortKey::Type, cx), cx))
-                    .child(col_cell(Col::Date, self.col_w[2], false, head("Modified", SortKey::Modified, cx), cx))
+                d.child(col_cell(Col::Size, self.col_w[0], true, head("サイズ", SortKey::Size, cx), cx))
+                    .child(col_cell(Col::Type, self.col_w[1], false, head("種類", SortKey::Type, cx), cx))
+                    .child(col_cell(Col::Date, self.col_w[2], false, head("更新日時", SortKey::Modified, cx), cx))
             });
         let nav_button = |id: &'static str, glyph: &'static str, enabled: bool, cx: &mut Context<Self>,
                           act: fn(&mut Self, &mut Context<Self>)| {
@@ -1451,7 +1460,7 @@ impl Render for Explorer {
         }
         if !self.filter.is_empty() {
             trail = trail.child(
-                div().pl_3().text_color(rgb(theme().filter)).child(SharedString::from(format!("[filter: {}]", self.filter))),
+                div().pl_3().text_color(rgb(theme().filter)).child(SharedString::from(format!("[絞り込み: {}]", self.filter))),
             );
         }
         bar = bar.child(trail);
@@ -1467,7 +1476,7 @@ impl Render for Explorer {
                         let is_focus = focused && ix == this.sel.focus();
                         let row_path = this.dir.join(e.name.as_ref());
                         let drag_paths = if is_sel { all_selected.clone() } else { vec![row_path.clone()] };
-                        let drag_label = if drag_paths.len() == 1 { e.name.to_string() } else { format!("{} items", drag_paths.len()) };
+                        let drag_label = if drag_paths.len() == 1 { e.name.to_string() } else { format!("{} 個の項目", drag_paths.len()) };
                         div()
                             .id(ix)
                             .when(e.is_dir, |d| {
@@ -1574,7 +1583,7 @@ impl Render for Explorer {
         .size_full();
         // Rubber-band rectangle (window coordinates -> relative to the list area).
         let empty_msg = (self.entries.is_empty() && self.picker.is_none()).then(|| {
-            if self.filter.is_empty() { "This folder is empty" } else { "No items match the filter" }
+            if self.filter.is_empty() { "このフォルダーは空です" } else { "絞り込みに一致する項目がありません" }
         });
         let band = self.drag.as_ref().filter(|d| d.active).map(|d| {
             let origin = self.scroll.0.borrow().base_handle.bounds().origin;
@@ -1687,9 +1696,9 @@ impl Render for Explorer {
         });
         let progress = self.job.as_ref().map(|j| (j.kind, j.snapshot()));
         let sel_bytes: u64 = self.sel.indices().filter_map(|i| self.entries.get(i)).filter_map(|e| e.size).sum();
-        let mut status = format!("{} items", self.entries.len());
+        let mut status = format!("{} 個の項目", self.entries.len());
         if !self.sel.is_empty() {
-            status.push_str(&format!("  ·  {} selected", self.sel.len()));
+            status.push_str(&format!("  ·  {} 個選択", self.sel.len()));
             if sel_bytes > 0 {
                 status.push_str(&format!("  {}", format_size(sel_bytes)));
             }
@@ -1788,28 +1797,28 @@ impl Render for Explorer {
                     .when_some(prompt_edit, |d, el| d.child(el))
                     .when(self.prompt.as_ref().is_none_or(|p| p.kind.is_confirm()), |d| d.child(SharedString::from(match &self.prompt {
                         Some(p) if p.kind == PromptKind::Delete => {
-                            format!("Move \"{}\" to the recycle bin?  y / n", p.text)
+                            format!("「{}」をごみ箱へ移動しますか？  y / n", p.text)
                         }
                         Some(p) if p.kind == PromptKind::Conflict => {
-                            format!("{} exists: r replace · s skip · k keep both", p.text)
+                            format!("{} は既に存在します: r 置換 · s スキップ · k 両方残す", p.text)
                         }
                         Some(p) if p.kind == PromptKind::DeletePermanent => {
-                            format!("PERMANENTLY delete \"{}\"? This cannot be undone.  y / n", p.text)
+                            format!("「{}」を完全に削除しますか？ 元に戻せません。  y / n", p.text)
                         }
                         Some(p) => {
                             let label = match p.kind {
                                 PromptKind::Path => "",
-                                PromptKind::Filter => "Filter: ",
-                                PromptKind::Search => "Search: ",
-                                PromptKind::Rename => "Rename: ",
-                                PromptKind::NewFolder => "New folder: ",
-                                PromptKind::BulkRename => "Rename (find=>replace): ",
+                                PromptKind::Filter => "絞り込み: ",
+                                PromptKind::Search => "検索: ",
+                                PromptKind::Rename => "名前の変更: ",
+                                PromptKind::NewFolder => "新しいフォルダー: ",
+                                PromptKind::BulkRename => "一括変更（検索=>置換）: ",
                                 PromptKind::Delete | PromptKind::DeletePermanent | PromptKind::Conflict => unreachable!(),
                             };
                             format!("{label}{}▏{}", &p.text[..p.cursor], &p.text[p.cursor..])
                         }
                         None if !self.filter.is_empty() => {
-                            format!("{}   [filter: {}]", self.dir.display(), self.filter)
+                            format!("{}   [絞り込み: {}]", self.dir.display(), self.filter)
                         }
                         None => self.dir.display().to_string(),
                     })))))
@@ -1830,9 +1839,9 @@ impl Render for Explorer {
                                 .text_sm()
                                 .text_color(rgb(theme().dim))
                                 .child(SharedString::from(format!(
-                                    "{} — Enter go · Esc close{}",
-                                    p.title,
-                                    if p.is_bookmarks { " · Del remove · Ctrl-↑/↓ reorder" } else { "" }
+                                    "{} — Enter 移動 · Esc 閉じる{}",
+                                    Self::picker_title(p.title),
+                                    if p.is_bookmarks { " · Del 削除 · Ctrl-↑/↓ 並べ替え" } else { "" }
                                 ))),
                         )
                         .children(p.items.iter().enumerate().skip(p.selected.saturating_sub(10)).take(40).map(|(i, path)| {
@@ -1899,10 +1908,10 @@ impl Render for Explorer {
             })
             .when_some(progress, |d, (kind, p)| {
                 let verb = match kind {
-                    JobKind::Copy => "Copying",
-                    JobKind::Move => "Moving",
-                    JobKind::Trash => "Deleting",
-                    JobKind::Purge => "Deleting permanently",
+                    JobKind::Copy => "コピー中",
+                    JobKind::Move => "移動中",
+                    JobKind::Trash => "削除中",
+                    JobKind::Purge => "完全に削除中",
                 };
                 d.child(
                     div()

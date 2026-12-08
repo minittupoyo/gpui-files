@@ -136,7 +136,7 @@ impl Shell {
                 if path.is_dir() {
                     e.navigate(path, None, cx);
                 } else {
-                    e.error = Some(format!("{}: no longer exists", path.display()).into());
+                    e.error = Some(format!("{}: 存在しません", path.display()).into());
                     cx.notify();
                 }
             });
@@ -222,7 +222,7 @@ impl Render for Shell {
         let bookmarks = cx.global::<Bookmarks>().0.clone();
         let profile = *cx.global::<Profile>();
         let strip = if let Some(root) = guard::root() {
-            format!("SANDBOX — changes are confined to {}", root.display().to_string().trim_start_matches(r"\\?\"))
+            format!("サンドボックス — 変更は {} 内に限定されます", root.display().to_string().trim_start_matches(r"\\?\"))
         } else if bookmarks.is_empty() {
             "★ bookmark this folder with Ctrl+B".to_string()
         } else {

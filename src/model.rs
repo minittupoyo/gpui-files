@@ -311,14 +311,14 @@ fn extension(name: &str) -> Option<String> {
     (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_lowercase())
 }
 
-/// Explorer-style type column text: "File folder", "TXT File", "File".
+/// Explorer-style type column text: "File folder", "TXT ファイル", "File".
 pub fn type_label(e: &Entry) -> String {
     if e.is_dir {
-        return "File folder".to_string();
+        return "ファイル フォルダー".to_string();
     }
     match extension(&e.name) {
-        Some(ext) => format!("{} File", ext.to_uppercase()),
-        None => "File".to_string(),
+        Some(ext) => format!("{} ファイル", ext.to_uppercase()),
+        None => "ファイル".to_string(),
     }
 }
 
@@ -369,10 +369,10 @@ mod type_tests {
 
     #[test]
     fn type_labels() {
-        assert_eq!(type_label(&file("a.txt")), "TXT File");
-        assert_eq!(type_label(&file("Makefile")), "File");
-        assert_eq!(type_label(&file(".gitignore")), "File"); // dot-file, no extension
-        assert_eq!(type_label(&Entry { is_dir: true, ..file("d") }), "File folder");
+        assert_eq!(type_label(&file("a.txt")), "TXT ファイル");
+        assert_eq!(type_label(&file("Makefile")), "ファイル");
+        assert_eq!(type_label(&file(".gitignore")), "ファイル"); // dot-file, no extension
+        assert_eq!(type_label(&Entry { is_dir: true, ..file("d") }), "ファイル フォルダー");
     }
 
     #[test]

@@ -166,7 +166,7 @@ impl Ctx<'_> {
 fn copy_tree(src: &Path, dst: &Path, ctx: &Ctx) -> io::Result<bool> {
     let meta = fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
-        return Err(io::Error::other("symbolic links are not copied"));
+        return Err(io::Error::other("シンボリックリンクはコピーされません"));
     }
     if meta.is_dir() {
         guard::create_dir(dst)?;
@@ -223,7 +223,7 @@ pub(crate) fn run_transfer(srcs: &[PathBuf], dst_dir: &Path, cut: bool, policy: 
                 }
                 Conflict::Replace => {
                     if let Err(e) = guard::trash(vec![wanted.clone()]) {
-                        shared.lock().unwrap().errors.push(format!("{label}: cannot replace: {e}"));
+                        shared.lock().unwrap().errors.push(format!("{label}: 置換できません: {e}"));
                         continue;
                     }
                     wanted
@@ -231,7 +231,7 @@ pub(crate) fn run_transfer(srcs: &[PathBuf], dst_dir: &Path, cut: bool, policy: 
             }
         };
         let result: io::Result<bool> = if dst.starts_with(src) {
-            Err(io::Error::other("cannot paste a folder into itself"))
+            Err(io::Error::other("フォルダーをそれ自身の中に貼り付けることはできません"))
         } else if cut {
             match guard::rename(src, &dst) {
                 Ok(()) => {
@@ -371,18 +371,18 @@ pub fn batch_for(kind: JobKind, results: &[Done]) -> UndoBatch {
     let n = results.len();
     let (label, ops) = match kind {
         JobKind::Copy => (
-            format!("copy {n} item(s)"),
+            format!("{n} 個の項目のコピー"),
             results.iter().map(|d| UndoOp::Created { path: d.dst.clone() }).collect(),
         ),
         JobKind::Move => (
-            format!("move {n} item(s)"),
+            format!("{n} 個の項目の移動"),
             results.iter().map(|d| UndoOp::Rename { from: d.src.clone(), to: d.dst.clone() }).collect(),
         ),
         JobKind::Trash => (
-            format!("delete {n} item(s)"),
+            format!("{n} 個の項目の削除"),
             results.iter().map(|d| UndoOp::Trashed { path: d.src.clone() }).collect(),
         ),
-        JobKind::Purge => (format!("permanently delete {n} item(s)"), Vec::new()), // cannot be undone
+        JobKind::Purge => (format!("{n} 個の項目の完全削除"), Vec::new()), // cannot be undone
     };
     UndoBatch { label, ops }
 }
@@ -394,14 +394,14 @@ fn same_path(a: &Path, b: &Path) -> bool {
 fn restore_from_trash(path: &Path) -> Result<(), String> {
     guard::check(path).map_err(|e| e.to_string())?;
     if path.exists() {
-        return Err(format!("{} already exists", path.display()));
+        return Err(format!("{} は既に存在します", path.display()));
     }
     let items = trash::os_limited::list().map_err(|e| e.to_string())?;
     let newest = items
         .into_iter()
         .filter(|i| same_path(&i.original_path(), path))
         .max_by_key(|i| i.time_deleted)
-        .ok_or_else(|| format!("{} is not in the recycle bin any more", path.display()))?;
+        .ok_or_else(|| format!("{} はごみ箱にありません", path.display()))?;
     trash::os_limited::restore_all([newest]).map_err(|e| e.to_string())
 }
 
@@ -413,7 +413,7 @@ pub fn undo(batch: &UndoBatch) -> Result<usize, Vec<String>> {
         let result: Result<(), String> = match op {
             UndoOp::Rename { from, to } => {
                 if from.exists() {
-                    Err(format!("{} already exists", from.display()))
+                    Err(format!("{} は既に存在します", from.display()))
                 } else {
                     guard::rename(to, from).map_err(|e| format!("{}: {e}", to.display()))
                 }

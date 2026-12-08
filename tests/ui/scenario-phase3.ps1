@@ -8,10 +8,10 @@ try {
   Start-App
   Save-Shot 'p3-1-details' | Out-Null
   # Left pane header y~100. Click "Type" header (x~?) to sort by type, then probe the first file row.
-  Mouse-Click 835 100                         # Type header region (left pane)
+  Mouse-Click 780 100                         # Type header region (left pane)
   Save-Shot 'p3-2-sorted-by-type' | Out-Null
   # Resize: drag the Modified column handle 40px left
-  Mouse-Drag 938 100 898 100
+  Mouse-Drag 884 100 844 100
   Save-Shot 'p3-3-resized' | Out-Null
   Send-Keys '^+l'                             # list view
   Save-Shot 'p3-4-list-view' | Out-Null

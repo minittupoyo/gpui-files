@@ -39,8 +39,8 @@ impl Profile {
     /// Hints for the bottom bar.
     pub fn hints(self) -> &'static str {
         match self {
-            Self::Explorer => "F2 rename · Del trash · Ctrl+C/X/V · Ctrl+Z undo · Ctrl+F filter · Ctrl+Shift+F search · Ctrl+T tab · Ctrl+Shift+T theme",
-            Self::Vim => "j/k move · l open · h up · Space mark · c/x/p · d del · u undo · n new · / filter · s/r sort · . hidden · b ★ · B bookmarks",
+            Self::Explorer => "F2 名前変更 · Del ごみ箱 · Ctrl+C/X/V · Ctrl+Z 元に戻す · Ctrl+F 絞り込み · Ctrl+Shift+F 検索 · Ctrl+T タブ · Ctrl+Shift+T テーマ",
+            Self::Vim => "j/k 移動 · l 開く · h 上へ · Space 印 · c/x/p · d 削除 · u 元に戻す · n 新規 · / 絞り込み · s/r 並べ替え · . 隠しファイル · b ★ · B ブックマーク",
         }
     }
 }
