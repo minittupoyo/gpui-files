@@ -212,8 +212,11 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.pane().read(cx).dir.clone();
+        // Title = current folder name, like Explorer.
+        let folder = current.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| current.display().to_string());
+        window.set_window_title(&format!("{folder} - gpui-files"));
         if self.revealed != current {
             self.tree.reveal(&current);
             self.revealed = current.clone();
