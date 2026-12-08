@@ -28,11 +28,11 @@ mod tests {
 
     #[test]
     fn splits_a_windows_path_into_clickable_segments() {
-        let b = breadcrumbs(Path::new(r"C:\Users\mimi\Videos"));
+        let b = breadcrumbs(Path::new(r"C:\Users\alice\Videos"));
         let labels: Vec<_> = b.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, ["C:", "Users", "alice", "Videos"]);
         assert_eq!(b[0].1, PathBuf::from(r"C:\"));
-        assert_eq!(b[2].1, PathBuf::from(r"C:\Users\mimi"));
+        assert_eq!(b[2].1, PathBuf::from(r"C:\Users\alice"));
     }
 
     #[test]
