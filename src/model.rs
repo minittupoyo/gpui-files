@@ -87,9 +87,43 @@ impl SortKey {
 }
 
 /// Folders always come first; the key and direction apply within each group.
+/// Natural, case-insensitive order like Explorer: digit runs compare by value ("p9" < "p10").
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut run = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut n = String::new();
+                    while let Some(&c) = it.peek() {
+                        if !c.is_ascii_digit() { break; }
+                        n.push(c);
+                        it.next();
+                    }
+                    n
+                };
+                let (m, n) = (run(&mut x), run(&mut y));
+                let (m2, n2) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                let ord = m2.len().cmp(&n2.len()).then_with(|| m2.cmp(n2));
+                if ord != Ordering::Equal { return ord; }
+            }
+            (Some(c), Some(d)) => {
+                let ord = c.to_lowercase().cmp(d.to_lowercase());
+                if ord != Ordering::Equal { return ord; }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
 pub fn sort_entries(entries: &mut [Entry], key: SortKey, asc: bool) {
     entries.sort_by(|a, b| {
-        let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let by_name = || natural_cmp(&a.name, &b.name);
         let ord = match key {
             SortKey::Name => by_name(),
             SortKey::Size => a.size.cmp(&b.size).then_with(by_name),
@@ -253,6 +287,13 @@ mod tests {
         assert_eq!(names(&v), ["alpha", "Zed", "A.txt", "b.txt"]);
         sort_entries(&mut v, SortKey::Name, false); // folders still first
         assert_eq!(names(&v), ["Zed", "alpha", "b.txt", "A.txt"]);
+    }
+
+    #[test]
+    fn natural_name_order() {
+        let mut v = ["p10", "p9", "P1", "p12", "p11", "a2", "a02b", "a10"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["a2", "a02b", "a10", "P1", "p9", "p10", "p11", "p12"]);
     }
 
     #[test]

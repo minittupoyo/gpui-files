@@ -32,7 +32,7 @@ pub fn child_dirs(dir: &Path) -> Vec<PathBuf> {
             (e.file_type().ok()?.is_dir() && !is_hidden(&name, Some(&meta))).then(|| (name.to_lowercase(), e.path()))
         })
         .collect();
-    v.sort();
+    v.sort_by(|a, b| crate::model::natural_cmp(&a.0, &b.0));
     v.into_iter().map(|(_, p)| p).collect()
 }
 

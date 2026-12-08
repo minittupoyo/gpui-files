@@ -18,7 +18,7 @@ pub fn find(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         let mut subdirs = Vec::new();
         let mut entries: Vec<_> = rd.flatten().collect();
-        entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+        entries.sort_by(|a, b| crate::model::natural_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
         for e in entries {
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(ft) = e.file_type() else { continue };
