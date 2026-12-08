@@ -39,6 +39,10 @@ actions!(
         // view
         ToggleHidden,
         ToggleTree,
+        NewTab,
+        CloseTab,
+        NextTab,
+        PrevTab,
         StartSearch,
         ToggleView,
         CycleSort,

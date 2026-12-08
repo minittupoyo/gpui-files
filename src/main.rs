@@ -57,7 +57,7 @@ fn main() {
                     closing.read(cx).save_session(cx);
                     true
                 });
-                window.focus(&view.read(cx).panes[0].read(cx).focus_handle(cx));
+                window.focus(&view.read(cx).tabs[0][0].read(cx).focus_handle(cx));
                 view
             },
         )

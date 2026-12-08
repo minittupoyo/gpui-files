@@ -14,7 +14,9 @@ use crate::guard;
 use crate::keymap::Profile;
 
 pub struct Shell {
-    pub panes: [Entity<Explorer>; 2],
+    /// Each tab is a pair of panes; `cur` is the visible one.
+    pub tabs: Vec<[Entity<Explorer>; 2]>,
+    cur: usize,
     /// False when a start folder was given on the command line.
     persist: bool,
     tree: NavTree,
@@ -40,7 +42,7 @@ impl Shell {
         for pane in &panes {
             cx.observe(pane, |_, _, cx| cx.notify()).detach();
         }
-        Self { panes, persist, tree: NavTree::new(
+        Self { tabs: vec![panes], cur: 0, persist, tree: NavTree::new(
                 // The sandbox root is a canonical `\?\` path; panes use the plain form.
                 list_drives().into_iter().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))).collect(),
             ), tree_open: true, revealed: PathBuf::new() }
@@ -50,12 +52,47 @@ impl Shell {
         if !self.persist {
             return;
         }
-        let dirs: Vec<PathBuf> = self.panes.iter().map(|p| p.read(cx).dir.clone()).collect();
+        let dirs: Vec<PathBuf> = self.tabs[self.cur].iter().map(|p| p.read(cx).dir.clone()).collect();
         write_paths("session.txt", &dirs);
     }
 
     fn active(&self, window: &Window, cx: &App) -> usize {
-        usize::from(self.panes[1].read(cx).focus_handle.contains_focused(window, cx))
+        usize::from(self.tabs[self.cur][1].read(cx).focus_handle.contains_focused(window, cx))
+    }
+
+    fn open_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let a = self.active(window, cx);
+        let dirs = [0, 1].map(|i| self.tabs[self.cur][i].read(cx).dir.clone());
+        let panes = dirs.map(|d| cx.new(|cx| Explorer::with_dir(d, cx)));
+        for pane in &panes {
+            cx.observe(pane, |_, _, cx| cx.notify()).detach();
+        }
+        let focus = panes[a].read(cx).focus_handle.clone();
+        self.tabs.insert(self.cur + 1, panes);
+        self.cur += 1;
+        window.focus(&focus);
+        cx.notify();
+    }
+    fn select_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let a = self.active(window, cx);
+        self.cur = ix.min(self.tabs.len() - 1);
+        window.focus(&self.tabs[self.cur][a].read(cx).focus_handle);
+        cx.notify();
+    }
+    fn on_new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(window, cx);
+    }
+    fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            self.tabs.remove(self.cur);
+            self.select_tab(self.cur.saturating_sub(1), window, cx);
+        }
+    }
+    fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab((self.cur + 1) % self.tabs.len(), window, cx);
+    }
+    fn on_prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab((self.cur + self.tabs.len() - 1) % self.tabs.len(), window, cx);
     }
 
     fn on_toggle_tree(&mut self, _: &ToggleTree, _: &mut Window, cx: &mut Context<Self>) {
@@ -65,15 +102,15 @@ impl Shell {
 
     fn on_switch(&mut self, _: &SwitchPane, window: &mut Window, cx: &mut Context<Self>) {
         let other = 1 - self.active(window, cx);
-        window.focus(&self.panes[other].read(cx).focus_handle);
+        window.focus(&self.tabs[self.cur][other].read(cx).focus_handle);
         cx.notify();
     }
 
     /// Copy or move the active pane's selection into the other pane's folder (runs as a job there).
     fn transfer_to_other(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         let a = self.active(window, cx);
-        let paths = self.panes[a].read(cx).targets();
-        self.panes[1 - a].update(cx, |e, cx| e.start_transfer(paths, cut, cx));
+        let paths = self.tabs[self.cur][a].read(cx).targets();
+        self.tabs[self.cur][1 - a].update(cx, |e, cx| e.start_transfer(paths, cut, cx));
     }
     fn on_copy_other(&mut self, _: &CopyToOther, w: &mut Window, cx: &mut Context<Self>) {
         self.transfer_to_other(false, w, cx);
@@ -83,7 +120,7 @@ impl Shell {
     }
 
     fn on_toggle_bookmark(&mut self, _: &ToggleBookmark, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.panes[self.active(window, cx)].read(cx).dir.clone();
+        let dir = self.tabs[self.cur][self.active(window, cx)].read(cx).dir.clone();
         let list = &mut cx.global_mut::<Bookmarks>().0;
         match list.iter().position(|b| *b == dir) {
             Some(ix) => {
@@ -103,7 +140,7 @@ impl Shell {
         if k.modifiers.control || k.modifiers.platform || k.modifiers.alt != wanted_alt {
             return;
         }
-        let pane = self.panes[self.active(window, cx)].clone();
+        let pane = self.tabs[self.cur][self.active(window, cx)].clone();
         if pane.read(cx).prompt.is_some() || pane.read(cx).picker.is_some() {
             return;
         }
@@ -141,7 +178,7 @@ impl Shell {
                     .on_drop(cx.listener({
                         let dest = row.path.clone();
                         move |this, f: &DragFiles, window, cx| {
-                            let pane = this.panes[active].clone();
+                            let pane = this.tabs[this.cur][active].clone();
                             let copy = window.modifiers().control;
                             pane.update(cx, |p, cx| p.drop_files(&f.paths, dest.clone(), copy, cx));
                         }
@@ -167,7 +204,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(SharedString::from(row.label)))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if ev.standard_click() {
-                            let pane = this.panes[active].clone();
+                            let pane = this.tabs[this.cur][active].clone();
                             window.focus(&pane.read(cx).focus_handle);
                             pane.update(cx, |p, cx| p.navigate(go_path.clone(), None, cx));
                         }
@@ -181,7 +218,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active(window, cx);
-        let current = self.panes[active].read(cx).dir.clone();
+        let current = self.tabs[self.cur][active].read(cx).dir.clone();
         if self.revealed != current {
             self.tree.reveal(&current);
             self.revealed = current.clone();
@@ -205,6 +242,34 @@ impl Render for Shell {
                 .collect();
             format!("{} {}", if bookmarks.contains(&current) { "★" } else { "☆" }, items.join("   "))
         };
+        let mut tab_strip = div().flex().h(px(26.)).bg(rgb(0x252526)).border_b_1().border_color(rgb(0x3c3c3c));
+        for i in 0..self.tabs.len() {
+            let dir = self.tabs[i][0].read(cx).dir.clone();
+            let name = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let on = i == self.cur;
+            tab_strip = tab_strip.child(
+                div()
+                    .id(("tab", i))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .max_w(px(200.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_sm()
+                    .cursor_pointer()
+                    .border_r_1()
+                    .border_color(rgb(0x3c3c3c))
+                    .when(on, |d| d.bg(rgb(0x1e1e1e)).text_color(rgb(0xffffff)))
+                    .when(!on, |d| d.text_color(rgb(0x9a9a9a)).hover(|d| d.bg(rgb(0x2a2d2e))))
+                    .child(SharedString::from(name))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        if ev.standard_click() {
+                            this.select_tab(i, window, cx);
+                        }
+                    })),
+            );
+        }
         div()
             .size_full()
             .flex()
@@ -213,6 +278,10 @@ impl Render for Shell {
             .text_color(rgb(0xd4d4d4))
             .on_action(cx.listener(Self::on_switch))
             .on_action(cx.listener(Self::on_toggle_tree))
+            .on_action(cx.listener(Self::on_new_tab))
+            .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_prev_tab))
             .on_action(cx.listener(Self::on_copy_other))
             .on_action(cx.listener(Self::on_move_other))
             .on_action(cx.listener(Self::on_toggle_bookmark))
@@ -230,15 +299,16 @@ impl Render for Shell {
                     .overflow_hidden()
                     .child(SharedString::from(strip)),
             )
+            .when(self.tabs.len() > 1, |d| d.child(tab_strip))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .when_some(sidebar, |d, t| d.child(t))
-                    .child(div().flex_1().min_w_0().h_full().child(self.panes[0].clone()))
+                    .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][0].clone()))
                     .child(div().w(px(1.)).h_full().bg(rgb(0x3c3c3c)))
-                    .child(div().flex_1().min_w_0().h_full().child(self.panes[1].clone())),
+                    .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][1].clone())),
             )
             .child(
                 div()
