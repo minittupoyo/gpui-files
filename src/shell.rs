@@ -1,4 +1,4 @@
-//! The window: bookmark strip, two explorer panes side by side, key-hint bar.
+//! The window: bookmark strip, tab strip, folder tree, one explorer pane per tab, key-hint bar.
 
 use std::path::PathBuf;
 
@@ -15,8 +15,8 @@ use crate::theme::theme;
 use crate::keymap::Profile;
 
 pub struct Shell {
-    /// Each tab is a pair of panes; `cur` is the visible one.
-    pub tabs: Vec<[Entity<Explorer>; 2]>,
+    /// One explorer per tab; `cur` is the visible one.
+    pub tabs: Vec<Entity<Explorer>>,
     cur: usize,
     /// False when a start folder was given on the command line.
     persist: bool,
@@ -29,21 +29,21 @@ pub struct Shell {
 impl Shell {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        // Restore the folders from last time; fall back to the current directory.
-        // `gpui-files <dir>` opens both panes there and leaves the saved session alone.
+        // Restore the tabs from last time; fall back to the current directory.
+        // `gpui-files <dir>` opens one tab there and leaves the saved session alone.
         let arg = start_dir_arg();
         let persist = arg.is_none();
-        let saved = match &arg {
-            Some(dir) => vec![dir.clone(), dir.clone()],
-            None => read_paths("session.txt"),
+        let saved: Vec<PathBuf> = match &arg {
+            Some(dir) => vec![dir.clone()],
+            None => read_paths("tabs.txt").into_iter().filter(|p| p.is_dir()).take(12).collect(),
         };
-        let dir = |i: usize| saved.get(i).filter(|p| p.is_dir()).cloned().unwrap_or_else(|| cwd.clone());
-        let panes = [dir(0), dir(1)].map(|d| cx.new(|cx| Explorer::with_dir(d, cx)));
-        // Re-render the shell when a pane changes (active highlight, bookmark star).
-        for pane in &panes {
+        let dirs = if saved.is_empty() { vec![cwd] } else { saved };
+        let tabs: Vec<Entity<Explorer>> = dirs.into_iter().map(|d| cx.new(|cx| Explorer::with_dir(d, cx))).collect();
+        // Re-render the shell when a tab changes (bookmark star, tab title).
+        for pane in &tabs {
             cx.observe(pane, |_, _, cx| cx.notify()).detach();
         }
-        Self { tabs: vec![panes], cur: 0, persist, tree: NavTree::new(
+        Self { tabs, cur: 0, persist, tree: NavTree::new(
                 // The sandbox root is a canonical `\?\` path; panes use the plain form.
                 list_drives().into_iter().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))).collect(),
             ), tree_open: true, revealed: PathBuf::new() }
@@ -53,31 +53,27 @@ impl Shell {
         if !self.persist {
             return;
         }
-        let dirs: Vec<PathBuf> = self.tabs[self.cur].iter().map(|p| p.read(cx).dir.clone()).collect();
-        write_paths("session.txt", &dirs);
+        let dirs: Vec<PathBuf> = self.tabs.iter().map(|p| p.read(cx).dir.clone()).collect();
+        write_paths("tabs.txt", &dirs);
     }
 
-    fn active(&self, window: &Window, cx: &App) -> usize {
-        usize::from(self.tabs[self.cur][1].read(cx).focus_handle.contains_focused(window, cx))
+    fn pane(&self) -> &Entity<Explorer> {
+        &self.tabs[self.cur]
     }
 
     fn open_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let a = self.active(window, cx);
-        let dirs = [0, 1].map(|i| self.tabs[self.cur][i].read(cx).dir.clone());
-        let panes = dirs.map(|d| cx.new(|cx| Explorer::with_dir(d, cx)));
-        for pane in &panes {
-            cx.observe(pane, |_, _, cx| cx.notify()).detach();
-        }
-        let focus = panes[a].read(cx).focus_handle.clone();
-        self.tabs.insert(self.cur + 1, panes);
+        let dir = self.pane().read(cx).dir.clone();
+        let pane = cx.new(|cx| Explorer::with_dir(dir, cx));
+        cx.observe(&pane, |_, _, cx| cx.notify()).detach();
+        let focus = pane.read(cx).focus_handle.clone();
+        self.tabs.insert(self.cur + 1, pane);
         self.cur += 1;
         window.focus(&focus);
         cx.notify();
     }
     fn select_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let a = self.active(window, cx);
         self.cur = ix.min(self.tabs.len() - 1);
-        window.focus(&self.tabs[self.cur][a].read(cx).focus_handle);
+        window.focus(&self.pane().read(cx).focus_handle);
         cx.notify();
     }
     fn on_new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -109,27 +105,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn on_switch(&mut self, _: &SwitchPane, window: &mut Window, cx: &mut Context<Self>) {
-        let other = 1 - self.active(window, cx);
-        window.focus(&self.tabs[self.cur][other].read(cx).focus_handle);
-        cx.notify();
-    }
-
-    /// Copy or move the active pane's selection into the other pane's folder (runs as a job there).
-    fn transfer_to_other(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let a = self.active(window, cx);
-        let paths = self.tabs[self.cur][a].read(cx).targets();
-        self.tabs[self.cur][1 - a].update(cx, |e, cx| e.start_transfer(paths, cut, cx));
-    }
-    fn on_copy_other(&mut self, _: &CopyToOther, w: &mut Window, cx: &mut Context<Self>) {
-        self.transfer_to_other(false, w, cx);
-    }
-    fn on_move_other(&mut self, _: &MoveToOther, w: &mut Window, cx: &mut Context<Self>) {
-        self.transfer_to_other(true, w, cx);
-    }
-
-    fn on_toggle_bookmark(&mut self, _: &ToggleBookmark, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.tabs[self.cur][self.active(window, cx)].read(cx).dir.clone();
+    fn on_toggle_bookmark(&mut self, _: &ToggleBookmark, _: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.pane().read(cx).dir.clone();
         let list = &mut cx.global_mut::<Bookmarks>().0;
         match list.iter().position(|b| *b == dir) {
             Some(ix) => {
@@ -143,13 +120,13 @@ impl Shell {
 
     /// Digits 1-9 jump to a bookmark (Alt+digit in the Explorer profile, plain digit in Vim);
     /// ignored while the pane is in a prompt.
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let wanted_alt = *cx.global::<Profile>() == Profile::Explorer;
         if k.modifiers.control || k.modifiers.platform || k.modifiers.alt != wanted_alt {
             return;
         }
-        let pane = self.tabs[self.cur][self.active(window, cx)].clone();
+        let pane = self.pane().clone();
         if pane.read(cx).prompt.is_some() || pane.read(cx).picker.is_some() {
             return;
         }
@@ -168,7 +145,7 @@ impl Shell {
 }
 
 impl Shell {
-    fn render_tree(&mut self, current: &std::path::Path, active: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_tree(&mut self, current: &std::path::Path, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut list = div().id("nav-tree").w(px(210.)).flex_none().h_full().overflow_y_scroll().py_1().text_sm();
         for (i, row) in self.tree.rows().into_iter().enumerate() {
             let is_current = row.path == current;
@@ -187,7 +164,7 @@ impl Shell {
                     .on_drop(cx.listener({
                         let dest = row.path.clone();
                         move |this, f: &DragFiles, window, cx| {
-                            let pane = this.tabs[this.cur][active].clone();
+                            let pane = this.pane().clone();
                             let copy = window.modifiers().control;
                             pane.update(cx, |p, cx| p.drop_files(&f.paths, dest.clone(), copy, cx));
                         }
@@ -223,7 +200,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(SharedString::from(row.label)))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if ev.standard_click() {
-                            let pane = this.tabs[this.cur][active].clone();
+                            let pane = this.pane().clone();
                             window.focus(&pane.read(cx).focus_handle);
                             pane.update(cx, |p, cx| p.navigate(go_path.clone(), None, cx));
                         }
@@ -235,14 +212,13 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.active(window, cx);
-        let current = self.tabs[self.cur][active].read(cx).dir.clone();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.pane().read(cx).dir.clone();
         if self.revealed != current {
             self.tree.reveal(&current);
             self.revealed = current.clone();
         }
-        let sidebar = self.tree_open.then(|| self.render_tree(&current, active, cx));
+        let sidebar = self.tree_open.then(|| self.render_tree(&current, cx));
         let bookmarks = cx.global::<Bookmarks>().0.clone();
         let profile = *cx.global::<Profile>();
         let strip = if let Some(root) = guard::root() {
@@ -263,7 +239,7 @@ impl Render for Shell {
         };
         let mut tab_strip = div().flex().h(px(26.)).bg(rgb(theme().panel)).border_b_1().border_color(rgb(theme().border));
         for i in 0..self.tabs.len() {
-            let dir = self.tabs[i][0].read(cx).dir.clone();
+            let dir = self.tabs[i].read(cx).dir.clone();
             let name = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
             let on = i == self.cur;
             tab_strip = tab_strip.child(
@@ -282,6 +258,13 @@ impl Render for Shell {
                     .when(on, |d| d.bg(rgb(theme().bg)).text_color(rgb(theme().strong)))
                     .when(!on, |d| d.text_color(rgb(theme().dim)).hover(|d| d.bg(rgb(theme().hover))))
                     .child(SharedString::from(name))
+                    // dropping files on a tab moves them into that tab's folder (Ctrl = copy)
+                    .drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(theme().accent_bg)))
+                    .on_drop(cx.listener(move |this, f: &DragFiles, window, cx| {
+                        let pane = this.tabs[i].clone();
+                        let (copy, dest) = (window.modifiers().control, pane.read(cx).dir.clone());
+                        pane.update(cx, |p, cx| p.drop_files(&f.paths, dest, copy, cx));
+                    }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if ev.standard_click() {
                             this.select_tab(i, window, cx);
@@ -295,15 +278,12 @@ impl Render for Shell {
             .flex_col()
             .bg(rgb(theme().bg))
             .text_color(rgb(theme().text))
-            .on_action(cx.listener(Self::on_switch))
             .on_action(cx.listener(Self::on_toggle_tree))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_prev_tab))
-            .on_action(cx.listener(Self::on_copy_other))
-            .on_action(cx.listener(Self::on_move_other))
             .on_action(cx.listener(Self::on_toggle_bookmark))
             .on_key_down(cx.listener(Self::on_key))
             .child(
@@ -326,9 +306,7 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .when_some(sidebar, |d, t| d.child(t))
-                    .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][0].clone()))
-                    .child(div().w(px(1.)).h_full().bg(rgb(theme().border)))
-                    .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][1].clone())),
+                    .child(div().flex_1().min_w_0().h_full().child(self.pane().clone())),
             )
             .child(
                 div()

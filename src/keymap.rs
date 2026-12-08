@@ -39,8 +39,8 @@ impl Profile {
     /// Hints for the bottom bar.
     pub fn hints(self) -> &'static str {
         match self {
-            Self::Explorer => "F2 rename · Del trash · Ctrl+C/X/V · Ctrl+Z undo · Ctrl+F filter · Ctrl+Shift+F search · Ctrl+T tab · Tab pane · Ctrl+Shift+T theme",
-            Self::Vim => "j/k move · l open · h up · Space mark · c/x/p · d del · u undo · n new · / filter · s/r sort · . hidden · b ★ · B bookmarks · F5/F6 copy/move → · Tab pane",
+            Self::Explorer => "F2 rename · Del trash · Ctrl+C/X/V · Ctrl+Z undo · Ctrl+F filter · Ctrl+Shift+F search · Ctrl+T tab · Ctrl+Shift+T theme",
+            Self::Vim => "j/k move · l open · h up · Space mark · c/x/p · d del · u undo · n new · / filter · s/r sort · . hidden · b ★ · B bookmarks",
         }
     }
 }
@@ -84,7 +84,6 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("ctrl-f", StartFilter, E),
         kb("f3", StartFilter, E),
         kb("ctrl-e", StartFilter, E),
-        kb("tab", SwitchPane, E),
         kb("ctrl-b", ToggleBookmark, E),
         kb("ctrl-shift-b", ShowBookmarks, E),
         kb("ctrl-shift-d", ShowDrives, E),
@@ -107,8 +106,6 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("ctrl-x", CutEntry, E),
         kb("ctrl-v", PasteEntry, E),
         kb("ctrl-z", Undo, E),
-        kb("f7", CopyToOther, E),
-        kb("f8", MoveToOther, E),
         // bookmark / drive picker
         kb("down", PickNext, "Picker"),
         kb("up", PickPrev, "Picker"),
@@ -170,8 +167,6 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
             kb("ctrl-d", ShowDrives, E),
             kb("shift-r", StartBulkRename, E),
             kb(".", ToggleHidden, E),
-            kb("f5", CopyToOther, E),
-            kb("f6", MoveToOther, E),
         ]);
     }
     b

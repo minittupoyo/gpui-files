@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tests\ui\scenario-phase0.ps1
 #
 # Fixture: mydir\  new_sub\  alpha.txt  beta.md  gamma.txt   (folders sort first)
-# Both panes start in the fixture; the left pane has the focus.
+# One pane per tab; the app starts in the fixture.
 . "$PSScriptRoot\harness.ps1"
 
 $root = @('alpha.txt','beta.md','gamma.txt','mydir','new_sub')
@@ -18,10 +18,9 @@ try {
   Send-Keys '+{DOWN}'
   Save-Shot 'p0-1-range-select' | Out-Null     # expect: alpha.txt + beta.md highlighted, "2 selected"
 
-  # Ctrl+C, switch pane, open mydir there, Ctrl+V  => runs as a background job
+  # Ctrl+C, open mydir (Home selects the first row), Ctrl+V  => runs as a background job
   Send-Keys '^c'
-  Send-Keys '{TAB}'
-  Send-Keys '{DOWN}'; Send-Keys '{ENTER}'
+  Send-Keys '{HOME}'; Send-Keys '{ENTER}'
   Send-Keys '^v' 200
   Wait-Until { (Get-ChildItem -LiteralPath (Join-Path $script:Fixture 'mydir')).Count -eq 2 } 'paste to finish'
   Assert-DirFiles 'mydir' @('alpha.txt','beta.md')
@@ -33,7 +32,7 @@ try {
   Wait-Until { (Get-ChildItem -LiteralPath (Join-Path $script:Fixture 'mydir')).Count -eq 0 } 'undo of copy'
   Assert-DirFiles 'mydir' @()
 
-  # Backspace = Back (Explorer profile): right pane returns to the fixture root, Alt+Right goes forward again
+  # Backspace = Back (Explorer profile): the pane returns to the fixture root, Alt+Right goes forward again
   Send-Keys '{BACKSPACE}'
   Save-Shot 'p0-3-back' | Out-Null              # expect: right pane lists the 5 root items
   Send-Keys '%{RIGHT}'
@@ -92,7 +91,6 @@ try {
   # j x3 => alpha.txt; c; Tab; p  => "alpha (copy).txt" appears next to it (both panes show the same folder)
   Send-Keys 'jjj'
   Send-Keys 'c'
-  Send-Keys '{TAB}'
   Send-Keys 'p' 200
   Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'alpha (copy).txt') } 'vim paste'
   Save-Shot 'p0-7-vim' | Out-Null

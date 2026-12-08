@@ -6,7 +6,7 @@ New-Fixture -Files @('alpha.txt') -Dirs @('mydir') | Out-Null
 try {
   Start-App
   Send-Keys '^t'                              # tab 2 (same folders)
-  Send-Keys '{DOWN}'; Send-Keys '{ENTER}'     # tab 2: left pane into mydir
+  Send-Keys '{DOWN}'; Send-Keys '{ENTER}'     # tab 2: into mydir
   Save-Shot 'tabs-1-two-tabs' | Out-Null
   # In tab 2 the left pane is in mydir: a new folder lands there, not in the fixture root.
   Send-Keys '^+n'; Send-Keys 'InTab2'; Send-Keys '{ENTER}'

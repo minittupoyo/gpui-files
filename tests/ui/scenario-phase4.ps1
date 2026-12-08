@@ -9,7 +9,7 @@ function Text([string]$Rel) { (Get-Content -LiteralPath (Join-Path $script:Fixtu
 try {
   Start-App
   Send-Keys 'a'; Send-Keys '^c'               # copy alpha.txt (left pane)
-  Send-Keys '{TAB}'; Send-Keys '{DOWN}'; Send-Keys '{ENTER}'   # right pane: into mydir
+  Send-Keys '{HOME}'; Send-Keys '{ENTER}'     # into mydir
   Send-Keys '^v'
   Save-Shot 'p4-1-conflict-prompt' | Out-Null
   Send-Keys 's' 600                           # skip
@@ -22,6 +22,7 @@ try {
   Send-Keys '^v'; Send-Keys 'r'               # replace
   Wait-Until { (Text 'mydir\alpha.txt') -eq 'new' } 'replace'
   Save-Shot 'p4-2-after-replace' | Out-Null
+  Send-Keys '%{LEFT}' 600                     # back to the root for the menu tests
   # ---- context menu (left pane, alpha.txt row) ----
   Mouse-RightClick 350 154
   Save-Shot 'p4-3-context-menu' | Out-Null

@@ -17,7 +17,7 @@ try {
   Move-MouseTo 350 128                          # top zone: scrolls back up
   Start-Sleep -Milliseconds 2500
   Save-Shot 'as-3-held-top' | Out-Null
-  Move-MouseTo 900 300
+  Move-MouseTo 900 300   # outside the list rows, same folder: no-op
   [W]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 400   # drop on the other pane (same folder: no-op)
   Assert-FixtureFiles $names
   Complete-Test

@@ -40,22 +40,24 @@ try {
   Save-Shot 'p1-1-mouse-select' | Out-Null    # expect: beta.md + gamma.txt selected, "2 selected"
   # copy the selection into mydir through the right pane to see exactly what was selected
   Send-Keys '^c'
-  Mouse-Click 800 136 -Count 2                # double-click mydir in the right pane: enter it
+  Mouse-Click 350 128 -Count 2                # double-click mydir: enter it
   Send-Keys '^v' 200
   Wait-Until { (Get-ChildItem -LiteralPath (Join-Path $script:Fixture 'mydir')).Count -eq 2 } 'paste'
   Assert-DirFiles 'mydir' @('beta.md','gamma.txt')
   Send-Keys '^z' 1200
   Wait-Until { (Get-ChildItem -LiteralPath (Join-Path $script:Fixture 'mydir')).Count -eq 0 } 'undo paste'
+  Send-Keys '%{LEFT}' 600                     # back to the fixture root
 
   # ---- rubber band from blank space ----------------------------------------------------
   # press below the last row, drag up to the middle of apple.txt => apple, beta, gamma
   Mouse-Drag 400 450 400 192
   Save-Shot 'p1-2-rubber-band' | Out-Null     # expect: apple/beta/gamma selected, "3 selected"
   Send-Keys '^c'
-  Send-Keys '{TAB}'                           # right pane (it is in mydir)
+  Mouse-Click 350 128 -Count 2                # into mydir
   Send-Keys '^v' 200
   Wait-Until { (Get-ChildItem -LiteralPath (Join-Path $script:Fixture 'mydir')).Count -eq 3 } 'paste 2'
   Assert-DirFiles 'mydir' @('apple.txt','beta.md','gamma.txt')
+  Send-Keys '%{LEFT}' 600
 
   # ---- blank click clears the selection --------------------------------------------------
   Mouse-Click 400 164                         # select alpha in the left pane

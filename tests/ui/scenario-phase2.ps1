@@ -23,7 +23,7 @@ try {
   Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'AfterUp') } 'up button'
   Save-Shot 'p2-2-after-up' | Out-Null
   # Clicking a breadcrumb that leads outside the sandbox must be refused: stay in the fixture.
-  Mouse-Click 538 71                                  # 'gpui-files-ui-test' segment
+  Mouse-Click 470 71                                  # 'gpui-files-ui-test' segment
   Make-Folder 'StillHere'
   Wait-Until { Test-Path -LiteralPath (Join-Path $script:Fixture 'StillHere') } 'sandbox refused breadcrumb'
   Save-Shot 'p2-3-breadcrumb-refused' | Out-Null

@@ -35,7 +35,6 @@ actions!(
         ShowBookmarks,
         ShowDrives,
         ToggleBookmark,
-        SwitchPane,
         // view
         ToggleHidden,
         ToggleTree,
@@ -60,8 +59,6 @@ actions!(
         CutEntry,
         PasteEntry,
         Undo,
-        CopyToOther,
-        MoveToOther,
         // one-line prompt
         PromptConfirm,
         ConflictReplace,
