@@ -90,6 +90,7 @@ pub fn bindings(profile: Profile) -> Vec<KeyBinding> {
         kb("ctrl-shift-d", ShowDrives, E),
         kb("ctrl-h", ToggleHidden, E),
         kb("ctrl-shift-e", ToggleTree, E),
+        kb("ctrl-shift-t", ToggleTheme, E),
         kb("ctrl-t", NewTab, E),
         kb("ctrl-w", CloseTab, E),
         kb("ctrl-tab", NextTab, E),

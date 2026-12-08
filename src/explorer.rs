@@ -16,6 +16,7 @@ use notify::{RecursiveMode, Watcher};
 use crate::actions::*;
 use crate::config::{Bookmarks, FileClipboard, list_drives, save_bookmarks};
 use crate::guard;
+use crate::theme::theme;
 use crate::history::NavHistory;
 use crate::keymap::Profile;
 use crate::model::{self, Entry, Picker, Prompt, PromptKind, SortKey, format_size, format_time};
@@ -51,10 +52,10 @@ impl Render for DragLabel {
             .px_3()
             .py_1()
             .rounded_md()
-            .bg(rgb(0x094771))
+            .bg(rgb(theme().accent_bg))
             .border_1()
-            .border_color(rgb(0x3794ff))
-            .text_color(rgb(0xffffff))
+            .border_color(rgb(theme().accent))
+            .text_color(rgb(theme().strong))
             .text_sm()
             .child(SharedString::from(self.0.clone()))
     }
@@ -1232,7 +1233,7 @@ impl Render for Explorer {
                 .id(label)
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .hover(|d| d.text_color(rgb(0xffffff)))
+                .hover(|d| d.text_color(rgb(theme().strong)))
                 .child(SharedString::from(if self.sort_key == key {
                     format!("{label}{arrow}")
                 } else {
@@ -1277,10 +1278,10 @@ impl Render for Explorer {
             .px_3()
             .h(px(24.))
             .text_sm()
-            .text_color(rgb(0x9a9a9a))
-            .bg(rgb(0x252526))
+            .text_color(rgb(theme().dim))
+            .bg(rgb(theme().panel))
             .border_b_1()
-            .border_color(rgb(0x3c3c3c))
+            .border_color(rgb(theme().border))
             .child(div().w(px(ICON_W)).flex_none())
             .child(div().flex_1().min_w_0().child(head("Name", SortKey::Name, cx)))
             .when(!self.compact, |d| {
@@ -1299,8 +1300,8 @@ impl Render for Explorer {
                 .items_center()
                 .justify_center()
                 .rounded_sm()
-                .text_color(if enabled { rgb(0xd4d4d4) } else { rgb(0x5a5a5a) })
-                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(rgb(0x3a3d41))))
+                .text_color(if enabled { rgb(theme().text) } else { rgb(theme().disabled) })
+                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(rgb(theme().hover2))))
                 .child(glyph)
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                     if enabled && ev.standard_click() {
@@ -1316,9 +1317,9 @@ impl Render for Explorer {
             .gap_1()
             .px_2()
             .py_1()
-            .bg(rgb(0x252526))
+            .bg(rgb(theme().panel))
             .border_b_1()
-            .border_color(rgb(0x3c3c3c))
+            .border_color(rgb(theme().border))
             .child(nav_button("nav-back", "◀", self.history.can_back(), cx, Self::go_back))
             .child(nav_button("nav-fwd", "▶", self.history.can_forward(), cx, Self::go_forward))
             .child(nav_button("nav-up", "▲", self.dir.parent().is_some(), cx, Self::go_up));
@@ -1332,7 +1333,7 @@ impl Render for Explorer {
             .overflow_hidden()
             .px_1()
             .rounded_sm()
-            .bg(rgb(0x1e1e1e))
+            .bg(rgb(theme().bg))
             .whitespace_nowrap()
             .cursor_text()
             // a click on the empty part of the bar edits the path, as in Explorer
@@ -1345,11 +1346,11 @@ impl Render for Explorer {
         const SHOWN: usize = 4;
         let skip = crumbs.len().saturating_sub(SHOWN);
         if skip > 0 {
-            trail = trail.child(div().px_1().text_color(rgb(0x6a6a6a)).child("…"));
+            trail = trail.child(div().px_1().text_color(rgb(theme().mute)).child("…"));
         }
         for (i, (label, target)) in crumbs.into_iter().enumerate().skip(skip) {
             if i > 0 {
-                trail = trail.child(div().px_1().text_color(rgb(0x6a6a6a)).child("›"));
+                trail = trail.child(div().px_1().text_color(rgb(theme().mute)).child("›"));
             }
             trail = trail.child(
                 div()
@@ -1357,8 +1358,8 @@ impl Render for Explorer {
                     .px_1()
                     .rounded_sm()
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0x3a3d41)))
-                    .when(i == last, |d| d.text_color(rgb(0xffffff)))
+                    .hover(|d| d.bg(rgb(theme().hover2)))
+                    .when(i == last, |d| d.text_color(rgb(theme().strong)))
                     .child(SharedString::from(label))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         window.focus(&this.focus_handle);
@@ -1371,7 +1372,7 @@ impl Render for Explorer {
         }
         if !self.filter.is_empty() {
             trail = trail.child(
-                div().pl_3().text_color(rgb(0xe5c07b)).child(SharedString::from(format!("[filter: {}]", self.filter))),
+                div().pl_3().text_color(rgb(theme().filter)).child(SharedString::from(format!("[filter: {}]", self.filter))),
             );
         }
         bar = bar.child(trail);
@@ -1393,8 +1394,8 @@ impl Render for Explorer {
                             .on_drag(DragFiles { paths: drag_paths }, move |_, _, _, cx| cx.new(|_| DragLabel(drag_label.clone())))
                             .when(e.is_dir, |d| {
                                 let (p1, p2) = (row_path.clone(), row_path.clone());
-                                d.drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(0x094771)))
-                                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(0x094771)))
+                                d.drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(theme().accent_bg)))
+                                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme().accent_bg)))
                                     .on_drop(cx.listener(move |this, f: &DragFiles, window, cx| {
                                         this.drop_files(&f.paths, p1.clone(), window.modifiers().control, cx)
                                     }))
@@ -1409,16 +1410,19 @@ impl Render for Explorer {
                             .items_center()
                             .gap_2()
                             .border_1()
-                            .border_color(if is_focus && !is_sel { rgb(0x6c6c6c) } else { rgb(0x1e1e1e) })
-                            .when(!is_sel, |d| d.hover(|d| d.bg(rgb(0x2a2d2e))))
-                            .when(is_sel, |d| d.bg(if focused { rgb(0x264f78) } else { rgb(0x37373d) }))
+                            .border_color(if is_focus && !is_sel { rgb(theme().focus_ring) } else { rgb(theme().bg) })
+                            .when(!is_sel, |d| d.hover(|d| d.bg(rgb(theme().hover))))
+                            .when(is_sel, |d| d.bg(if focused { rgb(theme().sel) } else { rgb(theme().sel_idle) }))
                             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.on_row_click(ix, ev, cx)))
-                            .text_color(if e.is_dir { rgb(0x9cdcfe) } else { rgb(0xd4d4d4) })
+                            .text_color(if e.is_dir { rgb(theme().dir) } else { rgb(theme().text) })
                             .child(
                                 div()
                                     .w(px(ICON_W))
                                     .flex_none()
-                                    .text_color(rgb(model::icon_for(e).1))
+                                    .text_color(rgb(match model::icon_for(e).1 {
+                                        0xd4d4d4 => theme().text,
+                                        c => c,
+                                    }))
                                     .child(model::icon_for(e).0),
                             )
                             .child(
@@ -1438,7 +1442,7 @@ impl Render for Explorer {
                                         .whitespace_nowrap()
                                         .text_right()
                                         .text_sm()
-                                        .text_color(rgb(0x808080))
+                                        .text_color(rgb(theme().faint))
                                         .child(e.size.map(format_size).unwrap_or_default()),
                                 )
                                 .child(
@@ -1449,7 +1453,7 @@ impl Render for Explorer {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .text_sm()
-                                        .text_color(rgb(0x808080))
+                                        .text_color(rgb(theme().faint))
                                         .child(SharedString::from(model::type_label(e))),
                                 )
                                 .child(
@@ -1458,7 +1462,7 @@ impl Render for Explorer {
                                         .flex_none()
                                         .whitespace_nowrap()
                                         .text_sm()
-                                        .text_color(rgb(0x808080))
+                                        .text_color(rgb(theme().faint))
                                         .child(e.modified.map(format_time).unwrap_or_default()),
                                 )
                             })
@@ -1501,9 +1505,9 @@ impl Render for Explorer {
                         .top(y)
                         .w(w)
                         .h(h)
-                        .bg(rgba(0x3794ff33))
+                        .bg(rgba(theme().band_fill))
                         .border_1()
-                        .border_color(rgba(0x3794ffcc)),
+                        .border_color(rgba(theme().band_edge)),
                 )
             });
 
@@ -1536,12 +1540,12 @@ impl Render for Explorer {
                 .occlude()
                 .min_w(px(190.))
                 .py_1()
-                .bg(rgb(0x2d2d30))
+                .bg(rgb(theme().menu))
                 .border_1()
-                .border_color(rgb(0x555555))
+                .border_color(rgb(theme().border_strong))
                 .rounded_md()
                 .shadow_lg()
-                .text_color(rgb(0xd4d4d4))
+                .text_color(rgb(theme().text))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.menu = None;
                     cx.notify();
@@ -1558,9 +1562,9 @@ impl Render for Explorer {
                         .h(px(26.))
                         .items_center()
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(0x094771)))
+                        .hover(|d| d.bg(rgb(theme().accent_bg)))
                         .child(it.label)
-                        .child(div().text_sm().text_color(rgb(0x9a9a9a)).child(it.hint))
+                        .child(div().text_sm().text_color(rgb(theme().dim)).child(it.hint))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.menu = None;
                             window.focus(&this.focus_handle);
@@ -1657,17 +1661,17 @@ impl Render for Explorer {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xd4d4d4))
+            .bg(rgb(theme().bg))
+            .text_color(rgb(theme().text))
             .when(self.prompt.is_none(), |d| d.child(bar))
             .when(self.prompt.is_some(), |d| d.child(
                 div()
                     .px_3()
                     .py_2()
-                    .bg(rgb(0x252526))
+                    .bg(rgb(theme().panel))
                     .border_b_1()
-                    .border_color(rgb(0x3c3c3c))
-                    .text_color(if editing { rgb(0xffffff) } else { rgb(0xd4d4d4) })
+                    .border_color(rgb(theme().border))
+                    .text_color(if editing { rgb(theme().strong) } else { rgb(theme().text) })
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -1714,7 +1718,7 @@ impl Render for Explorer {
                                 .flex()
                                 .items_center()
                                 .text_sm()
-                                .text_color(rgb(0x9a9a9a))
+                                .text_color(rgb(theme().dim))
                                 .child(SharedString::from(format!(
                                     "{} — Enter go · Esc close{}",
                                     p.title,
@@ -1729,16 +1733,16 @@ impl Render for Explorer {
                                 .items_center()
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .when(i == p.selected, |d| d.bg(rgb(0x264f78)))
+                                .when(i == p.selected, |d| d.bg(rgb(theme().sel)))
                                 .child(SharedString::from(format!("{}  {}", i + 1, path.display())))
                         })),
                 )
             })
             .when_some(self.error.clone(), |d, err| {
-                d.child(div().px_3().py_1().text_color(rgb(0xf48771)).child(err))
+                d.child(div().px_3().py_1().text_color(rgb(theme().error)).child(err))
             })
             .when_some(self.notice.clone(), |d, msg| {
-                d.child(div().px_3().py_1().text_color(rgb(0x89d185)).child(msg))
+                d.child(div().px_3().py_1().text_color(rgb(theme().notice)).child(msg))
             })
             .when_some(progress, |d, (kind, p)| {
                 let verb = match kind {
@@ -1764,7 +1768,7 @@ impl Render for Explorer {
                             div()
                                 .h(px(4.))
                                 .w_full()
-                                .bg(rgb(0x3c3c3c))
+                                .bg(rgb(theme().border))
                                 .child(div().h_full().bg(rgb(0x0e9b4f)).w(relative(p.fraction()))),
                         ),
                 )

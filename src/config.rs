@@ -56,6 +56,29 @@ pub fn load_profile() -> Profile {
         .unwrap_or(Profile::Explorer)
 }
 
+/// Pick the colour theme: `GPUI_FILES_THEME`, then `theme = ...` in settings.txt (not in sandbox).
+pub fn load_theme() {
+    use crate::theme::{Mode, set_mode};
+    let from_env = std::env::var("GPUI_FILES_THEME").ok().and_then(|v| Mode::parse(&v));
+    let from_file = (!guard::active())
+        .then(|| config_file("settings.txt").and_then(|f| fs::read_to_string(f).ok()).and_then(|t| Mode::from_settings(&t)))
+        .flatten();
+    set_mode(from_env.or(from_file).unwrap_or(Mode::Dark));
+}
+
+/// Remember the theme in settings.txt (no-op in sandbox).
+pub fn save_theme(mode: crate::theme::Mode) {
+    if guard::active() {
+        return;
+    }
+    let Some(f) = config_file("settings.txt") else { return };
+    let old = fs::read_to_string(&f).unwrap_or_default();
+    if let Some(dir) = f.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(&f, crate::theme::settings_with_theme(&old, mode));
+}
+
 /// Bookmarked folders, shared by both panes and persisted on every change.
 pub struct Bookmarks(pub Vec<PathBuf>);
 impl Global for Bookmarks {}

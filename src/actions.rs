@@ -39,6 +39,7 @@ actions!(
         // view
         ToggleHidden,
         ToggleTree,
+        ToggleTheme,
         NewTab,
         CloseTab,
         NextTab,

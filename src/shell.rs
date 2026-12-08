@@ -11,6 +11,7 @@ use crate::config::{Bookmarks, list_drives, read_paths, save_bookmarks, start_di
 use crate::tree::NavTree;
 use crate::explorer::{DragFiles, Explorer};
 use crate::guard;
+use crate::theme::theme;
 use crate::keymap::Profile;
 
 pub struct Shell {
@@ -95,6 +96,14 @@ impl Shell {
         self.select_tab((self.cur + self.tabs.len() - 1) % self.tabs.len(), window, cx);
     }
 
+    fn on_toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
+        let next = crate::theme::mode().toggled();
+        crate::theme::set_mode(next);
+        crate::config::save_theme(next);
+        window.refresh();
+        cx.notify();
+    }
+
     fn on_toggle_tree(&mut self, _: &ToggleTree, _: &mut Window, cx: &mut Context<Self>) {
         self.tree_open = !self.tree_open;
         cx.notify();
@@ -174,7 +183,7 @@ impl Shell {
                     .pr_2()
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(0x094771)))
+                    .drag_over::<DragFiles>(|s, _, _, _| s.bg(rgb(theme().accent_bg)))
                     .on_drop(cx.listener({
                         let dest = row.path.clone();
                         move |this, f: &DragFiles, window, cx| {
@@ -183,14 +192,14 @@ impl Shell {
                             pane.update(cx, |p, cx| p.drop_files(&f.paths, dest.clone(), copy, cx));
                         }
                     }))
-                    .when(is_current, |d| d.bg(rgb(0x37373d)).text_color(rgb(0xffffff)))
-                    .when(!is_current, |d| d.hover(|d| d.bg(rgb(0x2a2d2e))))
+                    .when(is_current, |d| d.bg(rgb(theme().sel_idle)).text_color(rgb(theme().strong)))
+                    .when(!is_current, |d| d.hover(|d| d.bg(rgb(theme().hover))))
                     .child(
                         div()
                             .id(("tree-arrow", i))
                             .w(px(16.))
                             .flex_none()
-                            .text_color(rgb(0x9a9a9a))
+                            .text_color(rgb(theme().dim))
                             .cursor_pointer()
                             .child(if row.expanded { "▾" } else { "▸" })
                             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -211,7 +220,7 @@ impl Shell {
                     })),
             );
         }
-        div().id("nav-tree-wrap").flex_none().h_full().border_r_1().border_color(rgb(0x3c3c3c)).bg(rgb(0x252526)).child(list)
+        div().id("nav-tree-wrap").flex_none().h_full().border_r_1().border_color(rgb(theme().border)).bg(rgb(theme().panel)).child(list)
     }
 }
 
@@ -242,7 +251,7 @@ impl Render for Shell {
                 .collect();
             format!("{} {}", if bookmarks.contains(&current) { "★" } else { "☆" }, items.join("   "))
         };
-        let mut tab_strip = div().flex().h(px(26.)).bg(rgb(0x252526)).border_b_1().border_color(rgb(0x3c3c3c));
+        let mut tab_strip = div().flex().h(px(26.)).bg(rgb(theme().panel)).border_b_1().border_color(rgb(theme().border));
         for i in 0..self.tabs.len() {
             let dir = self.tabs[i][0].read(cx).dir.clone();
             let name = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -259,9 +268,9 @@ impl Render for Shell {
                     .text_sm()
                     .cursor_pointer()
                     .border_r_1()
-                    .border_color(rgb(0x3c3c3c))
-                    .when(on, |d| d.bg(rgb(0x1e1e1e)).text_color(rgb(0xffffff)))
-                    .when(!on, |d| d.text_color(rgb(0x9a9a9a)).hover(|d| d.bg(rgb(0x2a2d2e))))
+                    .border_color(rgb(theme().border))
+                    .when(on, |d| d.bg(rgb(theme().bg)).text_color(rgb(theme().strong)))
+                    .when(!on, |d| d.text_color(rgb(theme().dim)).hover(|d| d.bg(rgb(theme().hover))))
                     .child(SharedString::from(name))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if ev.standard_click() {
@@ -274,10 +283,11 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xd4d4d4))
+            .bg(rgb(theme().bg))
+            .text_color(rgb(theme().text))
             .on_action(cx.listener(Self::on_switch))
             .on_action(cx.listener(Self::on_toggle_tree))
+            .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_next_tab))
@@ -294,7 +304,7 @@ impl Render for Shell {
                     .items_center()
                     .text_sm()
                     .text_color(if guard::active() { rgb(0xffffff) } else { rgb(0xcca700) })
-                    .bg(if guard::active() { rgb(0xa1260d) } else { rgb(0x2d2d30) })
+                    .bg(if guard::active() { rgb(0xa1260d) } else { rgb(theme().menu) })
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .child(SharedString::from(strip)),
@@ -307,7 +317,7 @@ impl Render for Shell {
                     .flex()
                     .when_some(sidebar, |d, t| d.child(t))
                     .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][0].clone()))
-                    .child(div().w(px(1.)).h_full().bg(rgb(0x3c3c3c)))
+                    .child(div().w(px(1.)).h_full().bg(rgb(theme().border)))
                     .child(div().flex_1().min_w_0().h_full().child(self.tabs[self.cur][1].clone())),
             )
             .child(

@@ -11,6 +11,7 @@ mod selection;
 mod search;
 mod shell;
 mod sysclip;
+mod theme;
 mod tree;
 mod typeahead;
 
@@ -40,6 +41,7 @@ fn main() {
         cx.set_global(Bookmarks(bookmarks));
         cx.set_global(UndoStack::default());
         cx.set_global(FileClipboard::default());
+        crate::config::load_theme();
         let profile = load_profile();
         cx.set_global(profile);
         cx.bind_keys(keymap::bindings(profile));
