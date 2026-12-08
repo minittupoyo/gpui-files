@@ -1293,6 +1293,8 @@ impl Render for Explorer {
                           act: fn(&mut Self, &mut Context<Self>)| {
             div()
                 .id(id)
+                .font_family(model::ICON_FONT)
+                .text_size(px(13.))
                 .w(px(26.))
                 .h(px(24.))
                 .flex()
@@ -1320,9 +1322,9 @@ impl Render for Explorer {
             .bg(rgb(theme().panel))
             .border_b_2()
             .border_color(rgb(if focused { theme().accent } else { theme().border }))
-            .child(nav_button("nav-back", "◀", self.history.can_back(), cx, Self::go_back))
-            .child(nav_button("nav-fwd", "▶", self.history.can_forward(), cx, Self::go_forward))
-            .child(nav_button("nav-up", "▲", self.dir.parent().is_some(), cx, Self::go_up));
+            .child(nav_button("nav-back", "\u{f060}", self.history.can_back(), cx, Self::go_back))
+            .child(nav_button("nav-fwd", "\u{f061}", self.history.can_forward(), cx, Self::go_forward))
+            .child(nav_button("nav-up", "\u{f062}", self.dir.parent().is_some(), cx, Self::go_up));
         let mut trail = div()
             .id("crumbs")
             .flex_1()
@@ -1346,11 +1348,11 @@ impl Render for Explorer {
         const SHOWN: usize = 3;
         let skip = crumbs.len().saturating_sub(SHOWN);
         if skip > 0 {
-            trail = trail.child(div().px_1().text_color(rgb(theme().mute)).child("…"));
+            trail = trail.child(div().px_0p5().font_family(model::ICON_FONT).text_size(px(11.)).text_color(rgb(theme().mute)).child("\u{f141}"));
         }
         for (i, (label, target)) in crumbs.into_iter().enumerate().skip(skip) {
             if i > 0 {
-                trail = trail.child(div().px_1().text_color(rgb(theme().mute)).child("›"));
+                trail = trail.child(div().px_0p5().font_family(model::ICON_FONT).text_size(px(11.)).text_color(rgb(theme().mute)).child("\u{f105}"));
             }
             trail = trail.child(
                 div()

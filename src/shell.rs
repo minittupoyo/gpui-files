@@ -199,9 +199,11 @@ impl Shell {
                             .id(("tree-arrow", i))
                             .w(px(16.))
                             .flex_none()
+                            .font_family(crate::model::ICON_FONT)
+                            .text_size(px(11.))
                             .text_color(rgb(theme().dim))
                             .cursor_pointer()
-                            .child(if row.expanded { "▾" } else { "▸" })
+                            .child(if row.expanded { "\u{f107}" } else { "\u{f105}" })
                             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                                 if ev.standard_click() {
                                     this.tree.toggle(&toggle_path);
