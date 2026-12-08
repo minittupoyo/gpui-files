@@ -8,6 +8,7 @@ mod keymap;
 mod model;
 mod ops;
 mod selection;
+mod search;
 mod shell;
 mod sysclip;
 mod tree;

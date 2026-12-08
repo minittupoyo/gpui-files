@@ -104,6 +104,8 @@ pub fn sort_entries(entries: &mut [Entry], key: SortKey, asc: bool) {
 pub enum PromptKind {
     Path,
     Filter,
+    /// Recursive name search below the current folder.
+    Search,
     Rename,
     NewFolder,
     /// `find=>replace` applied to the name of every selected item.

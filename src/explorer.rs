@@ -24,6 +24,7 @@ use crate::selection::{MoveMode, Selection};
 use crate::typeahead::TypeAhead;
 
 const ROW_HEIGHT: f32 = 28.0;
+const SEARCH_LIMIT: usize = 2000;
 const ICON_W: f32 = 22.0;
 const SIZE_W: f32 = 62.0;
 const TYPE_W: f32 = 84.0;
@@ -95,6 +96,8 @@ pub struct Explorer {
     show_hidden: bool,
     /// Transfer waiting for the user's answer to a name conflict.
     pending: Option<(Vec<PathBuf>, bool, PathBuf)>,
+    /// Result slot of a search running on a worker thread.
+    search: Option<std::sync::Arc<std::sync::Mutex<Option<Vec<PathBuf>>>>>,
     menu: Option<Menu>,
     /// Column widths: size, type, date.
     col_w: [f32; 3],
@@ -140,6 +143,7 @@ impl Explorer {
             sel: Selection::default(),
             show_hidden: false,
             pending: None,
+            search: None,
             menu: None,
             col_w: [SIZE_W, TYPE_W, DATE_W],
             compact: false,
@@ -233,6 +237,18 @@ impl Explorer {
             self.finish_job(cx);
         } else if self.job.is_some() {
             cx.notify(); // progress bar
+        }
+        let done = self.search.as_ref().and_then(|slot| slot.lock().unwrap().take());
+        if let Some(hits) = done {
+            self.search = None;
+            let n = hits.len();
+            if n == 0 {
+                self.notice = Some("search: no matches".into());
+            } else {
+                self.notice = Some(format!("search: {n} match(es){}", if n >= SEARCH_LIMIT { " (limit reached)" } else { "" }).into());
+                self.picker = Some(Picker { title: "search results", items: hits, selected: 0, is_bookmarks: false });
+            }
+            cx.notify();
         }
         if self.dirty.swap(false, Ordering::Relaxed) {
             self.refresh(cx);
@@ -875,6 +891,11 @@ impl Explorer {
         let path = p.items[p.selected].clone();
         if path.is_dir() {
             self.navigate(path, None, cx);
+        } else if p.title == "search results" && path.exists() {
+            // show the folder containing the hit, with the hit selected
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                self.navigate(parent.to_path_buf(), Some(&name.to_string_lossy()), cx);
+            }
         } else {
             self.error = Some(format!("{}: not available", path.display()).into());
         }
@@ -925,6 +946,23 @@ impl Explorer {
     }
     fn on_edit_path(&mut self, _: &EditPath, _: &mut Window, cx: &mut Context<Self>) {
         self.open_prompt(PromptKind::Path, self.dir.display().to_string(), cx);
+    }
+    fn on_start_search(&mut self, _: &StartSearch, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_prompt(PromptKind::Search, String::new(), cx);
+    }
+    fn run_search(&mut self, query: String, cx: &mut Context<Self>) {
+        if query.trim().is_empty() {
+            return;
+        }
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (out, root) = (slot.clone(), self.dir.clone());
+        std::thread::spawn(move || {
+            let hits = crate::search::find(&root, &query, SEARCH_LIMIT);
+            *out.lock().unwrap() = Some(hits);
+        });
+        self.search = Some(slot);
+        self.notice = Some("searching…".into());
+        cx.notify();
     }
     fn on_start_filter(&mut self, _: &StartFilter, _: &mut Window, cx: &mut Context<Self>) {
         self.open_prompt(PromptKind::Filter, self.filter.clone(), cx);
@@ -1028,6 +1066,7 @@ impl Explorer {
     fn prompt_label(kind: PromptKind) -> &'static str {
         match kind {
             PromptKind::Filter => "Filter: ",
+            PromptKind::Search => "Search below here: ",
             PromptKind::Rename => "Rename: ",
             PromptKind::NewFolder => "New folder: ",
             PromptKind::BulkRename => "Rename (find=>replace): ",
@@ -1053,6 +1092,7 @@ impl Explorer {
         let input = prompt.text.trim().to_string();
         match prompt.kind {
             PromptKind::Filter => {} // already applied live
+            PromptKind::Search => self.run_search(input, cx),
             PromptKind::BulkRename => self.bulk_rename(&prompt.text, cx),
             PromptKind::Path => self.navigate(PathBuf::from(&input), None, cx),
             PromptKind::Rename => {
@@ -1579,6 +1619,7 @@ impl Render for Explorer {
             .on_action(cx.listener(Self::on_reverse_sort))
             .on_action(cx.listener(Self::on_edit_path))
             .on_action(cx.listener(Self::on_start_filter))
+            .on_action(cx.listener(Self::on_start_search))
             .on_action(cx.listener(Self::on_start_rename))
             .on_action(cx.listener(Self::on_start_bulk_rename))
             .on_action(cx.listener(Self::on_start_new_folder))
@@ -1645,6 +1686,7 @@ impl Render for Explorer {
                             let label = match p.kind {
                                 PromptKind::Path => "",
                                 PromptKind::Filter => "Filter: ",
+                                PromptKind::Search => "Search: ",
                                 PromptKind::Rename => "Rename: ",
                                 PromptKind::NewFolder => "New folder: ",
                                 PromptKind::BulkRename => "Rename (find=>replace): ",
