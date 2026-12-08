@@ -105,6 +105,9 @@ pub struct Explorer {
     /// List view: names only, no detail columns.
     compact: bool,
     col_drag: Option<(Col, Pixels, f32)>,
+    /// Left button held in the list (rubber band or file drag): drives edge auto-scroll.
+    pressing: bool,
+    auto: Option<Task<()>>,
     sort_key: SortKey,
     sort_asc: bool,
     pub prompt: Option<Prompt>,
@@ -149,6 +152,8 @@ impl Explorer {
             col_w: [SIZE_W, TYPE_W, DATE_W],
             compact: false,
             col_drag: None,
+            pressing: false,
+            auto: None,
             sort_key: SortKey::Name,
             sort_asc: true,
             prompt: None,
@@ -553,6 +558,8 @@ impl Explorer {
     fn on_list_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         self.suppress_click = false;
+        self.pressing = true;
+        self.ensure_autoscroll(window, cx);
         // A press on a row may become a file drag; only blank space starts a rubber band.
         if (self.row_at(ev.position.y)) < self.entries.len() as isize {
             return;
@@ -586,6 +593,13 @@ impl Explorer {
             drag.active = true;
         }
         self.suppress_click = true;
+        self.band_select(cur_row);
+        cx.notify();
+    }
+
+    /// Select the rows between where the rubber band started and `cur_row`.
+    fn band_select(&mut self, cur_row: isize) {
+        let Some(drag) = self.drag.as_ref().filter(|d| d.active) else { return };
         let (start_content, base) = (drag.start_content_y, drag.base.clone());
         let (a, b) = ((start_content / px(ROW_HEIGHT)).floor() as isize, cur_row);
         let len = self.entries.len() as isize;
@@ -594,10 +608,69 @@ impl Explorer {
         rows.extend(base);
         let focus = b.clamp(0, (len - 1).max(0)) as usize;
         self.sel.restore(rows, focus, self.entries.len());
+    }
+
+    /// While the button is held, scroll the list when the pointer is near (or past) its top or
+    /// bottom edge — for rubber-band selection and for file drags.
+    fn ensure_autoscroll(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.auto.is_some() {
+            return;
+        }
+        self.auto = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let keep = this.update_in(cx, |this, window, cx| this.autoscroll_step(window, cx)).unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn autoscroll_step(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.pressing {
+            self.auto = None;
+            return false;
+        }
+        let band = self.drag.as_ref().is_some_and(|d| d.active);
+        if !band && !cx.has_active_drag() {
+            return true; // a plain press: nothing to scroll for (yet)
+        }
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let bounds = handle.bounds();
+        let y = window.mouse_position().y;
+        const EDGE: f32 = 36.0;
+        let (top, bottom) = (bounds.origin.y, bounds.origin.y + bounds.size.height);
+        let dy = if y < top + px(EDGE) {
+            // pointer in (or above) the top zone: scroll up, faster the further it is
+            f32::from(top + px(EDGE) - y)
+        } else if y > bottom - px(EDGE) {
+            -f32::from(y - (bottom - px(EDGE)))
+        } else {
+            0.0
+        };
+        let step = (dy * 0.35).clamp(-28.0, 28.0);
+        if step.abs() < 0.5 {
+            return true;
+        }
+        let max_off = (self.entries.len() as f32 * ROW_HEIGHT - f32::from(bounds.size.height)).max(0.0);
+        let mut off = handle.offset();
+        let new_y = (f32::from(off.y) + step).clamp(-max_off, 0.0);
+        if (new_y - f32::from(off.y)).abs() < 0.01 {
+            return true;
+        }
+        off.y = px(new_y);
+        handle.set_offset(off);
+        if band {
+            let row = self.row_at(y);
+            self.band_select(row);
+        }
         cx.notify();
+        true
     }
 
     fn on_list_mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.pressing = false;
         let Some(drag) = self.drag.take() else { return };
         if !drag.active && !ev.modifiers.control && !ev.modifiers.shift {
             // a plain click on empty space below the last row clears the selection
@@ -1484,8 +1557,12 @@ impl Render for Explorer {
         let band = self.drag.as_ref().filter(|d| d.active).map(|d| {
             let origin = self.scroll.0.borrow().base_handle.bounds().origin;
             let (x0, x1) = (d.start_win.x.min(d.cur_win.x), d.start_win.x.max(d.cur_win.x));
-            let (y0, y1) = (d.start_win.y.min(d.cur_win.y), d.start_win.y.max(d.cur_win.y));
-            (x0 - origin.x, y0 - origin.y, x1 - x0, y1 - y0)
+            // the start edge follows the content as the list scrolls
+            let start_y = origin.y + self.scroll.0.borrow().base_handle.offset().y + d.start_content_y;
+            let (y0, y1) = (start_y.min(d.cur_win.y), start_y.max(d.cur_win.y));
+            let list_h = self.scroll.0.borrow().base_handle.bounds().size.height;
+            let (top, bottom) = ((y0 - origin.y).max(px(0.)), (y1 - origin.y).min(list_h));
+            (x0 - origin.x, top, x1 - x0, (bottom - top).max(px(0.)))
         });
         let list_area = div()
             .id("list-area")
