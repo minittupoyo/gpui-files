@@ -1318,8 +1318,8 @@ impl Render for Explorer {
             .px_2()
             .py_1()
             .bg(rgb(theme().panel))
-            .border_b_1()
-            .border_color(rgb(theme().border))
+            .border_b_2()
+            .border_color(rgb(if focused { theme().accent } else { theme().border }))
             .child(nav_button("nav-back", "◀", self.history.can_back(), cx, Self::go_back))
             .child(nav_button("nav-fwd", "▶", self.history.can_forward(), cx, Self::go_forward))
             .child(nav_button("nav-up", "▲", self.dir.parent().is_some(), cx, Self::go_up));
@@ -1343,7 +1343,7 @@ impl Render for Explorer {
                 }
             }));
         // Long paths keep the last few segments visible (the current folder matters most).
-        const SHOWN: usize = 4;
+        const SHOWN: usize = 3;
         let skip = crumbs.len().saturating_sub(SHOWN);
         if skip > 0 {
             trail = trail.child(div().px_1().text_color(rgb(theme().mute)).child("…"));
@@ -1409,6 +1409,7 @@ impl Render for Explorer {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .rounded_sm()
                             .border_1()
                             .border_color(if is_focus && !is_sel { rgb(theme().focus_ring) } else { rgb(theme().bg) })
                             .when(!is_sel, |d| d.hover(|d| d.bg(rgb(theme().hover))))
@@ -1473,6 +1474,9 @@ impl Render for Explorer {
         .track_scroll(self.scroll.clone())
         .size_full();
         // Rubber-band rectangle (window coordinates -> relative to the list area).
+        let empty_msg = (self.entries.is_empty() && self.picker.is_none()).then(|| {
+            if self.filter.is_empty() { "This folder is empty" } else { "No items match the filter" }
+        });
         let band = self.drag.as_ref().filter(|d| d.active).map(|d| {
             let origin = self.scroll.0.borrow().base_handle.bounds().origin;
             let (x0, x1) = (d.start_win.x.min(d.cur_win.x), d.start_win.x.max(d.cur_win.x));
@@ -1497,6 +1501,9 @@ impl Render for Explorer {
                 this.start_transfer_into(f.paths().to_vec(), this.dir.clone(), false, cx)
             }))
             .child(list)
+            .when_some(empty_msg, |d, m| {
+                d.child(div().absolute().top(px(24.)).w_full().flex().justify_center().text_color(rgb(theme().mute)).child(m))
+            })
             .when_some(band, |d, (x, y, w, h)| {
                 d.child(
                     div()
@@ -1725,24 +1732,67 @@ impl Render for Explorer {
                                     if p.is_bookmarks { " · Del remove · Ctrl-↑/↓ reorder" } else { "" }
                                 ))),
                         )
-                        .children(p.items.iter().enumerate().map(|(i, path)| {
+                        .children(p.items.iter().enumerate().skip(p.selected.saturating_sub(10)).take(40).map(|(i, path)| {
+                            let is_search = p.title == "search results";
+                            let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                            // search hits: file name, then the folder relative to where the search started
+                            let place = if is_search {
+                                let rel = path.parent().and_then(|d| d.strip_prefix(&self.dir).ok()).map(|r| r.display().to_string());
+                                match rel.as_deref() {
+                                    Some("") => ".".to_string(),
+                                    Some(r) => r.to_string(),
+                                    None => path.parent().map(|d| d.display().to_string()).unwrap_or_default(),
+                                }
+                            } else {
+                                String::new()
+                            };
                             div()
                                 .h(px(ROW_HEIGHT))
-                                .px_3()
+                                .mx_1()
+                                .px_2()
+                                .rounded_sm()
                                 .flex()
                                 .items_center()
+                                .gap_3()
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .when(i == p.selected, |d| d.bg(rgb(theme().sel)))
-                                .child(SharedString::from(format!("{}  {}", i + 1, path.display())))
+                                .when(i != p.selected, |d| d.hover(|d| d.bg(rgb(theme().hover))))
+                                .child(div().w(px(28.)).flex_none().text_sm().text_color(rgb(theme().mute)).child(SharedString::from(format!("{}", i + 1))))
+                                .child(SharedString::from(if is_search { name } else { path.display().to_string() }))
+                                .when(is_search, |d| d.child(div().text_sm().text_color(rgb(theme().faint)).child(SharedString::from(place))))
                         })),
                 )
             })
             .when_some(self.error.clone(), |d, err| {
-                d.child(div().px_3().py_1().text_color(rgb(theme().error)).child(err))
+                d.child(
+                    div()
+                        .mx_2()
+                        .mb_1()
+                        .px_3()
+                        .py_1()
+                        .rounded_sm()
+                        .border_l_2()
+                        .border_color(rgb(theme().error))
+                        .bg(rgb(theme().panel))
+                        .text_color(rgb(theme().error))
+                        .child(SharedString::from(format!("⚠ {err}"))),
+                )
             })
             .when_some(self.notice.clone(), |d, msg| {
-                d.child(div().px_3().py_1().text_color(rgb(theme().notice)).child(msg))
+                d.child(
+                    div()
+                        .mx_2()
+                        .mb_1()
+                        .px_3()
+                        .py_1()
+                        .rounded_sm()
+                        .border_l_2()
+                        .border_color(rgb(theme().notice))
+                        .bg(rgb(theme().panel))
+                        .text_color(rgb(theme().notice))
+                        .child(SharedString::from(format!("✓ {msg}"))),
+                )
             })
             .when_some(progress, |d, (kind, p)| {
                 let verb = match kind {
@@ -1777,9 +1827,9 @@ impl Render for Explorer {
                 div()
                     .px_3()
                     .py_1()
-                    .bg(rgb(0x007acc))
                     .text_sm()
-                    .text_color(rgb(0xffffff))
+                    .when(focused, |d| d.bg(rgb(0x007acc)).text_color(rgb(0xffffff)))
+                    .when(!focused, |d| d.bg(rgb(theme().panel)).text_color(rgb(theme().dim)))
                     .child(SharedString::from(status)),
             )
     }

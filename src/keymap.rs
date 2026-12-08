@@ -39,7 +39,7 @@ impl Profile {
     /// Hints for the bottom bar.
     pub fn hints(self) -> &'static str {
         match self {
-            Self::Explorer => "↑↓ select · Shift range · Ctrl+Space toggle · Enter open · Bksp/Alt+← back · Alt+↑ up · F2 rename · Del trash · Ctrl+C/X/V · Ctrl+Z undo · Ctrl+Shift+N new · Ctrl+F filter · Ctrl+L path · Tab pane · F7/F8 copy/move → · Ctrl+B ★",
+            Self::Explorer => "F2 rename · Del trash · Ctrl+C/X/V · Ctrl+Z undo · Ctrl+F filter · Ctrl+Shift+F search · Ctrl+T tab · Tab pane · Ctrl+Shift+T theme",
             Self::Vim => "j/k move · l open · h up · Space mark · c/x/p · d del · u undo · n new · / filter · s/r sort · . hidden · b ★ · B bookmarks · F5/F6 copy/move → · Tab pane",
         }
     }
